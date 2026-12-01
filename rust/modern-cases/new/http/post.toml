@@ -1,0 +1,7 @@
+note = "POST: 405 with Allow"
+kind = "server"
+args = ["-T", "-a", "127.0.0.1", "-p", "{PORT}", "-m", "127.0.0.1"]
+
+[[steps]]
+op = "request"
+raw = "POST /status/ HTTP/1.1\r\nHost: x\r\nContent-Length: 0\r\n\r\n"

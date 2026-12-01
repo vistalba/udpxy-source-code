@@ -85,3 +85,10 @@ Status: accepted (2026-12-01), branch `claude/rust-optimized`
 Kept: fork-per-client model (user choice), all request formats and response bytes. Changed: fast
 stop/reap, complete writes, monotonic clocks, split requests, opportunistic `recvmmsg` batching for
 `-R 1`, 1 MiB receive buffer, healthcheck, `exec` entrypoint. Evidence: `OPTIMIZATION.md`.
+
+## ADR-014: Modern mode as default, `UDPXY_COMPAT=legacy` as fallback
+Status: accepted (2026-12-01), branch `claude/rust-modern`
+User decision: clean HTTP/1.1 and the likely issues fixed by default. The original behaviour stays
+available byte for byte with `UDPXY_COMPAT=legacy` (parity suite runs in that mode). The switch is
+read once per process (`udpxy_core::compat`), tests can force a mode per thread. Real-client
+matrix (ffmpeg/Jellyfin/Plex patterns, VLC, iOS headers, browser) guards player compatibility.

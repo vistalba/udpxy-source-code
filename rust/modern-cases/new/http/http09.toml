@@ -1,0 +1,7 @@
+note = "request line without version"
+kind = "server"
+args = ["-T", "-a", "127.0.0.1", "-p", "{PORT}", "-m", "127.0.0.1"]
+
+[[steps]]
+op = "request"
+raw = "GET /status/\r\n\r\n"

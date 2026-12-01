@@ -1,0 +1,4 @@
+note = "-e unparsable"
+kind = "cli"
+app = "udpxrec"
+args = ["-T", "-c", "239.10.9.1:6901", "-e", "abc", "out.ts"]

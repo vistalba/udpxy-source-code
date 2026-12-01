@@ -56,14 +56,31 @@ jobs:
       - run: cargo build --release
       - name: Replay against C
         run: ./target/release/parity replay --bin ../chipmunk/udpxy
-      - name: Replay against Rust (intended changes in optimized-cases/)
-        run: ./target/release/parity replay --bin target/release/udpxy --overrides optimized-cases
-      - name: Optimized cases (Rust only)
-        run: ./target/release/parity replay --bin target/release/udpxy --cases optimized-cases
-      - name: Hardening cases (Rust only; intentionally differ from C)
-        run: ./target/release/parity replay --bin target/release/udpxy --cases hardening-cases
+      - name: Replay against Rust in legacy mode (C behaviour; intended changes in optimized-cases/)
+        run: ./target/release/parity replay --bin target/release/udpxy --overrides optimized-cases --env UDPXY_COMPAT=legacy
+      - name: Optimized and hardening cases (legacy mode)
+        run: |
+          ./target/release/parity replay --bin target/release/udpxy --cases optimized-cases --env UDPXY_COMPAT=legacy
+          ./target/release/parity replay --bin target/release/udpxy --cases hardening-cases --env UDPXY_COMPAT=legacy
+      - name: Modern cases (default mode)
+        run: ./target/release/parity replay --bin target/release/udpxy --cases modern-cases
       - name: Benchmark C vs Rust
         run: ./target/release/parity bench --bin ../chipmunk/udpxy --bin target/release/udpxy --clients 10 --seconds 5 --rate 5000
+
+  clients:
+    # Real players/engines against the default (modern) mode: ffprobe/ffmpeg
+    # (Jellyfin, Plex), VLC (also VLC for iOS), iOS AppleCoreMedia headers,
+    # HEAD probes, browser.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Enable multicast on loopback
+        run: sudo ip link set lo multicast on
+      - name: Install clients
+        run: sudo apt-get update -q && sudo apt-get install -y -q ffmpeg vlc-bin vlc-plugin-base
+      - run: cargo build --release -p udpxy-app
+      - run: docker/client-matrix.sh
 
   audit:
     # Known vulnerabilities in dependencies (RustSec advisory database).

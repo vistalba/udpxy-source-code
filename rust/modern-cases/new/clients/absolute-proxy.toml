@@ -1,0 +1,20 @@
+note = "absolute-form target as sent through HTTP proxies"
+kind = "server"
+args = ["-T", "-a", "127.0.0.1", "-p", "{PORT}", "-m", "127.0.0.1"]
+
+[[steps]]
+op = "open"
+id = "a"
+raw = "GET http://udpxy.lan:4022/udp/239.10.14.5:6974/ HTTP/1.1\r\nHost: udpxy.lan:4022\r\nUser-Agent: Threadfin\r\n\r\n"
+
+[[steps]]
+op = "send"
+group = "239.10.14.5"
+port = 6974
+payload = "rtp"
+count = 50
+
+[[steps]]
+op = "drain"
+id = "a"
+idle_ms = 1000

@@ -1,0 +1,14 @@
+=== 1 open a "GET /udp/239.10.14.3:6972/ HTTP/1.1\r\nHost: 127.0.0.1:4022\r\nUser-Agent: PlexMediaServer/1.41.3.9314\r\nAccept: */*\r\nX-Plex-Client-Identifier: abc\r\nConnection: keep-alive\r\n\r\n"
+HTTP/1.1 200 OK\r
+Server: udpxy/1.0-25.2\r
+Date: [HTTPDATE]\r
+Content-Type: application/octet-stream\r
+Cache-Control: no-cache\r
+Connection: close\r
+\r
+
+=== 2 send 50x rtp -> 239.10.14.3:6972
+=== 3 drain a: len=65800 sha256=64c439a9e96e2c9dcc18f37a70ad7324e469bd0299329b1204cebb8477bdd66c eof=false
+=== server exit: code 0
+--- stdout
+--- stderr

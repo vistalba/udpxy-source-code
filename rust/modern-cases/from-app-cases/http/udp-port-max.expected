@@ -1,0 +1,13 @@
+=== 1 request "GET /udp/239.1.1.1:65535/ HTTP/1.1\r\nHost: x\r\n\r\n"
+HTTP/1.1 200 OK\r
+Server: udpxy/1.0-25.2\r
+Date: [HTTPDATE]\r
+Content-Type: application/octet-stream\r
+Cache-Control: no-cache\r
+Connection: close\r
+\r
+
+<<timeout>>
+=== server exit: code 0
+--- stdout
+--- stderr

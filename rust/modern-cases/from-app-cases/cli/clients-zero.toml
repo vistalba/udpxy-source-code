@@ -1,0 +1,4 @@
+note = "-c below min"
+kind = "cli"
+app = "udpxy"
+args = ["-T", "-p", "4022", "-c", "0"]

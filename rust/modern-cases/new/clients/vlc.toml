@@ -1,0 +1,20 @@
+note = "VLC 3 request headers (Range, Icy-MetaData)"
+kind = "server"
+args = ["-T", "-a", "127.0.0.1", "-p", "{PORT}", "-m", "127.0.0.1"]
+
+[[steps]]
+op = "open"
+id = "a"
+raw = "GET /udp/239.10.14.1:6970/ HTTP/1.1\r\nHost: 127.0.0.1:4022\r\nAccept: */*\r\nAccept-Language: en_US\r\nUser-Agent: VLC/3.0.21 LibVLC/3.0.21\r\nRange: bytes=0-\r\nIcy-MetaData: 1\r\n\r\n"
+
+[[steps]]
+op = "send"
+group = "239.10.14.1"
+port = 6970
+payload = "rtp"
+count = 50
+
+[[steps]]
+op = "drain"
+id = "a"
+idle_ms = 1000

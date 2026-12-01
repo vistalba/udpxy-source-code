@@ -1,0 +1,20 @@
+note = "B13: /rtp/ with plain TS is passed through (C: closed without data)"
+kind = "server"
+args = ["-T", "-a", "127.0.0.1", "-p", "{PORT}", "-m", "127.0.0.1"]
+
+[[steps]]
+op = "open"
+id = "a"
+raw = "GET /rtp/239.10.13.5:6964/ HTTP/1.1\r\nHost: x\r\n\r\n"
+
+[[steps]]
+op = "send"
+group = "239.10.13.5"
+port = 6964
+payload = "ts"
+count = 30
+
+[[steps]]
+op = "drain"
+id = "a"
+idle_ms = 1000

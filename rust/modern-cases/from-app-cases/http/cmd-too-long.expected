@@ -1,0 +1,14 @@
+=== 1 request "GET /aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/ HTTP/1.1\r\nHost: x\r\n\r\n"
+HTTP/1.1 414 URI Too Long\r
+Server: udpxy/1.0-25.2\r
+Date: [HTTPDATE]\r
+Content-Type: text/plain; charset=utf-8\r
+Content-Length: 32\r
+Cache-Control: no-store\r
+Connection: close\r
+\r
+414 URI Too Long: path too long
+
+=== server exit: code 0
+--- stdout
+--- stderr

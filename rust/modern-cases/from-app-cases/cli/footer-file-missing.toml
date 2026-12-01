@@ -1,0 +1,5 @@
+note = "UDPXY_HTTP200_FTR_FILE missing: init_uopt fails, exit 255 before option parsing"
+kind = "cli"
+app = "udpxy"
+args = ["-T", "-p", "4022"]
+env = { UDPXY_HTTP200_FTR_FILE = "/nonexistent/footer.txt" }

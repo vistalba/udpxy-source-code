@@ -1,0 +1,7 @@
+note = "unknown protocol version: 400"
+kind = "server"
+args = ["-T", "-a", "127.0.0.1", "-p", "{PORT}", "-m", "127.0.0.1"]
+
+[[steps]]
+op = "request"
+raw = "GET /status/ FOO/1\r\n\r\n"

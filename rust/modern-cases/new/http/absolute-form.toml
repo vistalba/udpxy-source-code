@@ -1,0 +1,7 @@
+note = "absolute-form request target (proxies)"
+kind = "server"
+args = ["-T", "-a", "127.0.0.1", "-p", "{PORT}", "-m", "127.0.0.1"]
+
+[[steps]]
+op = "request"
+raw = "GET http://udpxy.example:4022/status/ HTTP/1.1\r\nHost: udpxy.example\r\n\r\n"

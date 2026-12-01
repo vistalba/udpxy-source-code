@@ -1,0 +1,17 @@
+note = "B26: an existing destination file is overwritten (C: File exists, exit 3)"
+kind = "rec"
+app = "udpxrec"
+args = ["-T", "-m", "127.0.0.1", "-c", "239.10.15.1:6980", "-M", "6580", "{OUT}"]
+precreate_out = true
+
+[[steps]]
+op = "sleep"
+ms = 400
+
+[[steps]]
+op = "send"
+group = "239.10.15.1"
+port = 6980
+payload = "ts"
+count = 10
+interval_ms = 5

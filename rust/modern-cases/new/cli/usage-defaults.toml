@@ -1,0 +1,4 @@
+note = "B6: usage shows the defaults, not -R 5"
+kind = "cli"
+app = "udpxy"
+args = ["-R", "5"]

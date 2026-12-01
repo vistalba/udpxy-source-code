@@ -1,0 +1,6 @@
+=== 2 send 10x ts -> 239.10.6.9:6609
+=== exit: code 0
+file: len=13160 sha256=346b68dd18bad9a5bb51440ee626d57476a84dc2241d19e41402963f7fac8235
+--- stdout
+--- stderr
+Start-recording time defaults to now [[DATE]]

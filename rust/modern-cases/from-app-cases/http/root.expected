@@ -1,0 +1,14 @@
+=== 1 request "GET / HTTP/1.1\r\nHost: x\r\n\r\n"
+HTTP/1.1 404 Not Found\r
+Server: udpxy/1.0-25.2\r
+Date: [HTTPDATE]\r
+Content-Type: text/plain; charset=utf-8\r
+Content-Length: 31\r
+Cache-Control: no-store\r
+Connection: close\r
+\r
+404 Not Found: unknown request
+
+=== server exit: code 0
+--- stdout
+--- stderr

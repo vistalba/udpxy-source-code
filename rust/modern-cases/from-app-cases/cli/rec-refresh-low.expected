@@ -1,0 +1,4 @@
+exit: code 1
+--- stdout
+--- stderr
+Invalid multicast refresh period [5] seconds, min=[30] sec, max=[64000] sec

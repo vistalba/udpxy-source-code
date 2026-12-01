@@ -1,0 +1,5 @@
+exit: code 1
+--- stdout
+--- stderr
+udpxrec: option requires an argument -- 'c'
+Unrecognized option: [-c]

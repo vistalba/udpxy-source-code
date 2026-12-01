@@ -1,0 +1,8 @@
+note = "no traffic: 5 s receive timeout"
+kind = "rec"
+app = "udpxrec"
+args = ["-T", "-m", "127.0.0.1", "-c", "239.10.6.6:6606", "-M", "6580", "{OUT}"]
+
+[[steps]]
+op = "sleep"
+ms = 400

@@ -4,7 +4,7 @@
 use proptest::prelude::*;
 use std::collections::VecDeque;
 use udpxy_core::dstream::{self, DStream, Mode, PacketSource, ReadOpt, ReadOutcome};
-use udpxy_core::{ctime, rparse, rtp, util};
+use udpxy_core::{ctime, http, rparse, rtp, util};
 
 struct Packets(VecDeque<Vec<u8>>);
 
@@ -37,7 +37,17 @@ proptest! {
     }
 
     #[test]
-    fn rtp_never_panics(data in prop::collection::vec(any::<u8>(), 0..64)) {
+    fn http_request_line_never_panics(data in prop::collection::vec(any::<u8>(), 0..3000)) {
+        let _ = http::headers_end(&data);
+        if let Ok(rl) = http::parse_request_line(&data) {
+            prop_assert!(rl.path.iter().all(|&c| c > 0x20 && c != 0x7f));
+            let _ = rparse::parse_param(&rl.path);
+        }
+    }
+
+    #[test]
+    fn rtp_never_panics(data in prop::collection::vec(any::<u8>(), 0..64), legacy in any::<bool>()) {
+        udpxy_core::compat::set_thread_mode(Some(legacy));
         let _ = rtp::verify(&data);
         let _ = rtp::hdrlen(&data);
         if let Some((o, l)) = rtp::payload(&data) {

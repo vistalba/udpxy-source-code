@@ -1,0 +1,7 @@
+note = "HEAD on a stream URL: 200 head, no subscription"
+kind = "server"
+args = ["-T", "-a", "127.0.0.1", "-p", "{PORT}", "-m", "127.0.0.1"]
+
+[[steps]]
+op = "request"
+raw = "HEAD /udp/239.10.12.1:6950/ HTTP/1.1\r\nHost: x\r\n\r\n"

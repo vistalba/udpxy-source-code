@@ -35,6 +35,10 @@ jobs:
         run: docker/docker-parity.sh
         env:
           ARCHES: "arm64 arm/v7"
+      - name: Install clients
+        run: sudo apt-get update -q && sudo apt-get install -y -q ffmpeg vlc-bin vlc-plugin-base
+      - name: Real clients against the image
+        run: docker/client-matrix.sh udpxy-rust:test
 
   build:
     needs: parity

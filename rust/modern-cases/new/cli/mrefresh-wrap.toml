@@ -1,0 +1,4 @@
+note = "B1: -M 70000 is rejected (C wraps to 4464)"
+kind = "cli"
+app = "udpxy"
+args = ["-T", "-p", "4022", "-M", "70000"]

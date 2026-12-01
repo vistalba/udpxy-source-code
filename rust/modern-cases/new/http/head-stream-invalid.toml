@@ -1,0 +1,7 @@
+note = "HEAD on an invalid stream URL: 400 head"
+kind = "server"
+args = ["-T", "-a", "127.0.0.1", "-p", "{PORT}", "-m", "127.0.0.1"]
+
+[[steps]]
+op = "request"
+raw = "HEAD /udp/foo:5000/ HTTP/1.1\r\nHost: x\r\n\r\n"

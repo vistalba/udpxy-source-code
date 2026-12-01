@@ -22,6 +22,16 @@ pub fn datagram(kind: &str, idx: u32) -> Result<Vec<u8>, String> {
             v.extend(ts_block(idx));
             v
         }
+        // RTP with 2 CSRCs whose bytes look like an extension length (5
+        // words) and a real 1-word extension: only RFC 3550 parsing finds the
+        // TS payload (LIKELY_ISSUES A8).
+        "rtp-ext-csrc" => {
+            let mut v = rtp_header(idx, 2, true);
+            v.extend_from_slice(&[0, 0, 0, 5, 0, 0, 0, 7]); // CSRCs
+            v.extend_from_slice(&[0xBE, 0xDE, 0x00, 0x01, 0xAA, 0xBB, 0xCC, 0xDD]);
+            v.extend(ts_block(idx));
+            v
+        }
         // RTP carrying MPEG audio (PT=14) instead of TS.
         "rtp-mpga" => {
             let mut v = rtp_header(idx, 0, false);
@@ -48,6 +58,8 @@ pub fn datagram(kind: &str, idx: u32) -> Result<Vec<u8>, String> {
             v.extend(ts_block(idx.wrapping_mul(2).wrapping_add(1)));
             v
         }
+        // Empty datagram.
+        "empty" => Vec::new(),
         // Small TS datagram: a single packet.
         "ts1" => ts_block(idx)[..TS_PKT].to_vec(),
         other => return Err(format!("unknown payload kind [{other}]")),

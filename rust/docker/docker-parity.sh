@@ -40,10 +40,15 @@ cp -r "$HERE/app-cases" "$WORK/cases"
 cd "$HERE"
 cargo build -q --release -p udpxy-parity
 ./target/release/parity record --bin "$C_BIN" --cases "$WORK/cases" | tail -n 1
-./target/release/parity replay --bin "$RUST_BIN" --cases "$WORK/cases" --overrides "$HERE/optimized-cases" | grep -v '^ok'
-echo "== hardening and optimized cases (Rust only)"
-./target/release/parity replay --bin "$RUST_BIN" --cases "$HERE/hardening-cases" | grep -v '^ok'
-./target/release/parity replay --bin "$RUST_BIN" --cases "$HERE/optimized-cases" | grep -v '^ok'
+L="--env UDPXY_COMPAT=legacy"
+./target/release/parity replay --bin "$RUST_BIN" --cases "$WORK/cases" --overrides "$HERE/optimized-cases" $L | grep -v '^ok'
+echo "== hardening and optimized cases (Rust, legacy mode)"
+./target/release/parity replay --bin "$RUST_BIN" --cases "$HERE/hardening-cases" $L | grep -v '^ok'
+./target/release/parity replay --bin "$RUST_BIN" --cases "$HERE/optimized-cases" $L | grep -v '^ok'
+echo "== modern cases (default mode; CLI cases skipped: getopt texts are glibc)"
+for part in /http/ /stream/ /rec/ /clients/; do
+  ./target/release/parity replay --bin "$RUST_BIN" --cases "$HERE/modern-cases" --case "$part" | grep -v '^ok'
+done
 
 # Optional: replay the ARM builds of the image under QEMU user emulation
 # (needs binfmt handlers, e.g. docker/setup-qemu-action), e.g. ARCHES="arm64 arm/v7".
@@ -51,7 +56,8 @@ for p in ${ARCHES:-}; do
   out="$WORK/out-$(echo "$p" | tr '/' '_')"
   docker buildx build -q ${DOCKER_BUILD_FLAGS:-} --platform "linux/$p" -o "type=local,dest=$out" "$HERE" >/dev/null
   echo "== parity linux/$p (QEMU): replay with Rust"
-  ./target/release/parity replay --bin "$out/usr/local/bin/udpxy" --cases "$WORK/cases" --overrides "$HERE/optimized-cases" | grep -v '^ok'
+  ./target/release/parity replay --bin "$out/usr/local/bin/udpxy" --cases "$WORK/cases" --overrides "$HERE/optimized-cases" --env UDPXY_COMPAT=legacy | grep -v '^ok'
+  ./target/release/parity replay --bin "$out/usr/local/bin/udpxy" --cases "$HERE/modern-cases" --case /stream/ | grep -v '^ok'
 done
 
 echo "== container smoke test"

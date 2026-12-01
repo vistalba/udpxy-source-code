@@ -1,0 +1,8 @@
+note = "port 65535 is rejected (< MAX_PORT)"
+kind = "server"
+app = "udpxy"
+args = ["-T", "-a", "127.0.0.1", "-p", "{PORT}", "-m", "127.0.0.1"]
+
+[[steps]]
+op = "request"
+raw = "GET /udp/239.1.1.1:65535/ HTTP/1.1\r\nHost: x\r\n\r\n"

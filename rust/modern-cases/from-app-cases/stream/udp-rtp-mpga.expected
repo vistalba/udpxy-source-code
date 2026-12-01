@@ -1,0 +1,15 @@
+=== 1 open a "GET /udp/239.10.1.5:6105/ HTTP/1.1\r\nHost: x\r\n\r\n"
+HTTP/1.1 200 OK\r
+Server: udpxy/1.0-25.2\r
+Date: [HTTPDATE]\r
+Content-Type: application/octet-stream\r
+Cache-Control: no-cache\r
+Connection: close\r
+\r
+
+=== 2 send 50x rtp-mpga -> 239.10.1.5:6105
+=== 3 drain a: len=50600 sha256=cfac118cafff6dd6acb7388cf8f18e39cbb03130b12b83e5cdbc117981a3e077 eof=false
+=== 4 close a
+=== server exit: code 0
+--- stdout
+--- stderr

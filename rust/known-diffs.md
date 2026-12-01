@@ -13,3 +13,4 @@ Each entry needs user approval and a reason. Approved by the user's request "fix
 | `optimized-cases/http/split-request` | request split over two segments gets no answer | answered | robustness | ADR-013 |
 | – (timing only) | one `read`+`write` per datagram | queued datagrams batched; identical bytes | performance | ADR-013 |
 | – (container) | runs as root, shell is PID 1 | uid 10001 + file capability, `exec` | least privilege | ADR-012 |
+| `modern-cases/**` (default mode) | see `MODERN.md` | HTTP/1.1 heads and status codes, likely issues fixed | user decision "modern as default" | ADR-014 |

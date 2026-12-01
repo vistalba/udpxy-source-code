@@ -1,0 +1,20 @@
+note = "B15: 2632-byte datagrams delivered completely (C truncates to 2048/1500)"
+kind = "server"
+args = ["-T", "-a", "127.0.0.1", "-p", "{PORT}", "-m", "127.0.0.1"]
+
+[[steps]]
+op = "open"
+id = "a"
+raw = "GET /udp/239.10.13.3:6962/ HTTP/1.1\r\nHost: x\r\n\r\n"
+
+[[steps]]
+op = "send"
+group = "239.10.13.3"
+port = 6962
+payload = "ts14"
+count = 20
+
+[[steps]]
+op = "drain"
+id = "a"
+idle_ms = 1000

@@ -1,0 +1,23 @@
+=== 1 request "HEAD /udp/239.10.14.6:6975/ HTTP/1.1\r\nHost: x\r\nUser-Agent: Infuse/7.8\r\n\r\n"
+HTTP/1.1 200 OK\r
+Server: udpxy/1.0-25.2\r
+Date: [HTTPDATE]\r
+Content-Type: application/octet-stream\r
+Cache-Control: no-cache\r
+Connection: close\r
+\r
+
+=== 2 open a "GET /udp/239.10.14.6:6975/ HTTP/1.1\r\nHost: x\r\nUser-Agent: Infuse/7.8\r\nRange: bytes=0-\r\n\r\n"
+HTTP/1.1 200 OK\r
+Server: udpxy/1.0-25.2\r
+Date: [HTTPDATE]\r
+Content-Type: application/octet-stream\r
+Cache-Control: no-cache\r
+Connection: close\r
+\r
+
+=== 3 send 50x ts -> 239.10.14.6:6975
+=== 4 drain a: len=65800 sha256=64c439a9e96e2c9dcc18f37a70ad7324e469bd0299329b1204cebb8477bdd66c eof=false
+=== server exit: code 0
+--- stdout
+--- stderr

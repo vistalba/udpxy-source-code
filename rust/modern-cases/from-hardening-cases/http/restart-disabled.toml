@@ -1,0 +1,21 @@
+note = "UDPXY_ALLOW_RESTART=0: /restart/ is refused like an unknown command, clients keep running"
+kind = "server"
+args = ["-T", "-a", "127.0.0.1", "-p", "{PORT}", "-m", "127.0.0.1"]
+env = { UDPXY_ALLOW_RESTART = "0" }
+
+[[steps]]
+op = "open"
+id = "a"
+raw = "GET /udp/239.10.9.2:6902/ HTTP/1.1\r\nHost: x\r\n\r\n"
+
+[[steps]]
+op = "request"
+raw = "GET /restart/ HTTP/1.1\r\nHost: x\r\n\r\n"
+
+[[steps]]
+op = "request"
+raw = "GET /status/ HTTP/1.1\r\nHost: x\r\n\r\n"
+
+[[steps]]
+op = "close"
+id = "a"

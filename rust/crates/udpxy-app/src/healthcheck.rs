@@ -63,7 +63,7 @@ fn probe(target: SocketAddrV4) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     s.write_all(b"GET /status/ HTTP/1.0\r\n\r\n")
         .map_err(|e| e.to_string())?;
-    let mut head = [0u8; 16];
+    let mut head = [0u8; 12];
     let mut n = 0;
     while n < head.len() {
         match s.read(&mut head[n..]) {
@@ -72,7 +72,8 @@ fn probe(target: SocketAddrV4) -> Result<(), String> {
             Err(e) => return Err(e.to_string()),
         }
     }
-    if head[..n].starts_with(b"HTTP/1.0 200") {
+    // legacy mode answers HTTP/1.0, modern mode HTTP/1.1
+    if head[..n].starts_with(b"HTTP/1.0 200") || head[..n].starts_with(b"HTTP/1.1 200") {
         Ok(())
     } else {
         Err(format!(

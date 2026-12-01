@@ -126,6 +126,34 @@ thanks to batching — identical bytes for every client. Details and measurement
 [`OPTIMIZATION.md`](OPTIMIZATION.md). Use `--user 0` if you need a negative `-n` or write logs /
 recordings into root-owned directories.
 
+## Branch `claude/rust-modern` / image `:modern`
+
+Clean HTTP/1.1 and the likely issues of the original fixed — default since this branch; set
+`UDPXY_COMPAT=legacy` to get the exact original behaviour back. Tested with Plex, Jellyfin, VLC
+(desktop and iOS) and iOS header profiles. Details: [`MODERN.md`](MODERN.md).
+
+## Environment variables
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `UDPXY_OPTS` | — | Docker image only: the command-line options |
+| `UDPXY_COMPAT` | modern | `legacy` = exact behaviour of the C original |
+| `UDPXY_ALLOW_RESTART` | `1` | `0` disables `/restart/` |
+| `UDPXY_CONTENT_TYPE` | `application/octet-stream` | Content type of stream responses (e.g. `video/mp2t`) |
+| `UDPXY_HTTP200_FTR_LN` / `UDPXY_HTTP200_FTR_FILE` | — | Extra header line(s) for stream responses |
+| `UDPXY_RCV_TMOUT` | `5` | Seconds without multicast data before a relay ends |
+| `UDPXY_DHOLD_TMOUT` | `1` | Default for `-H` |
+| `UDPXY_SSEL_TMOUT` | `1` | Seconds a connection may take to send its request |
+| `UDPXY_LQ_BACKLOG` | `16` | Listen backlog |
+| `UDPXY_RCV_LWMARK` | `0` | `SO_RCVLOWAT` for client sockets (the original README calls it `UDPXY_SRV_RLWMARK`) |
+| `UDPXY_TCP_NODELAY` | `1` | `TCP_NODELAY` on client sockets |
+| `UDPXY_SOCKBUF_LEN` / `UDPXREC_SOCKBUF_LEN` | 1 MiB / 64 KiB | Multicast receive buffer (udpxy / udpxrec) |
+| `UDPXY_SSOCKBUF_NOSYNC` / `UDPXY_DSOCKBUF_NOSYNC` | `0` | Do not resize the multicast / client socket buffer |
+| `UDPXY_ALLOW_PAUSES` / `UDPXY_PAUSE_MSEC` | `0` / `1000` | Tolerate clients that pause reading |
+| `UDPXY_SREAD_TMOUT` / `UDPXY_SWRITE_TMOUT` | `1` | Parsed for compatibility, unused (as in the original) |
+
+Flag variables accept `1/0`, `yes/no`, `on/off`, `true/false` (legacy mode on musl: numbers only).
+
 ## Security notes
 
 See [`SECURITY.md`](SECURITY.md) for the hardening (stored-XSS fix on `/status/`, log

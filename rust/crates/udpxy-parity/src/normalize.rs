@@ -10,6 +10,8 @@ struct Rules {
     client_row: Regex,
     tput: Regex,
     logstamp: Regex,
+    httpdate: Regex,
+    clen: Regex,
 }
 
 fn rules() -> Result<&'static Rules, String> {
@@ -28,6 +30,10 @@ fn rules() -> Result<&'static Rules, String> {
             // -S throughput values depend on timing
             tput: re(r"\d+\.\d\d Kb/sec")?,
             // tmfprintf prefix: "2026-12-01 09:55:00.123456 UTC\tS(123)\t"
+            // HTTP Date header (modern mode)
+            httpdate: re(r"[A-Z][a-z]{2}, \d\d [A-Z][a-z]{2} \d{4} \d\d:\d\d:\d\d GMT")?,
+            // status page length depends on PID / port digits
+            clen: re(r"(Content-Type: text/html; charset=utf-8\\r\nContent-Length: )\d+")?,
             logstamp: re(r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{6} [^\t\n]*\t[^\t\n]*\t")?,
         })
     })
@@ -39,6 +45,8 @@ fn rules() -> Result<&'static Rules, String> {
 pub fn text(s: &str, http_port: Option<u16>, out: Option<&str>) -> Result<String, String> {
     let r = rules()?;
     let mut s = r.logstamp.replace_all(s, "[STAMP]\t").into_owned();
+    s = r.httpdate.replace_all(&s, "[HTTPDATE]").into_owned();
+    s = r.clen.replace_all(&s, "${1}[LEN]").into_owned();
     s = r.asctime.replace_all(&s, "[DATE]").into_owned();
     s = r.uname.replace_all(&s, "[UNAME]").into_owned();
     s = r.srv_pid.replace_all(&s, "${1}[PID]${2}").into_owned();

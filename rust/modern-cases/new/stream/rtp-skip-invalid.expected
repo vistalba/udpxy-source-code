@@ -1,0 +1,17 @@
+=== 1 open a "GET /rtp/239.10.13.6:6965/ HTTP/1.1\r\nHost: x\r\n\r\n"
+HTTP/1.1 200 OK\r
+Server: udpxy/1.0-25.2\r
+Date: [HTTPDATE]\r
+Content-Type: application/octet-stream\r
+Cache-Control: no-cache\r
+Connection: close\r
+\r
+
+=== 2 send 20x rtp -> 239.10.13.6:6965
+=== 3 send 1x raw -> 239.10.13.6:6965
+=== 4 send 1x empty -> 239.10.13.6:6965
+=== 5 send 20x rtp -> 239.10.13.6:6965
+=== 6 drain a: len=52640 sha256=cf2422159b966ac061ff257b4388561d8c76588546f1f56f049d2f80bd3f0980 eof=false
+=== server exit: code 0
+--- stdout
+--- stderr

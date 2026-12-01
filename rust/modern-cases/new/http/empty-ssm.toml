@@ -1,0 +1,7 @@
+note = "empty SSM source (A3): 400"
+kind = "server"
+args = ["-T", "-a", "127.0.0.1", "-p", "{PORT}", "-m", "127.0.0.1"]
+
+[[steps]]
+op = "request"
+raw = "GET /udp/@239.10.12.3:6951/ HTTP/1.1\r\nHost: x\r\n\r\n"

@@ -1,0 +1,4 @@
+note = "-c without argument"
+kind = "cli"
+app = "udpxrec"
+args = ["-c"]

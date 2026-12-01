@@ -1,0 +1,28 @@
+note = "-S: throughput reported to the server after 1000 iterations"
+kind = "server"
+args = ["-T", "-a", "127.0.0.1", "-p", "{PORT}", "-m", "127.0.0.1", "-S"]
+
+[[steps]]
+op = "open"
+id = "a"
+raw = "GET /udp/239.10.8.1:6801/ HTTP/1.1\r\nHost: x\r\n\r\n"
+
+[[steps]]
+op = "send"
+group = "239.10.8.1"
+port = 6801
+payload = "ts1"
+count = 1100
+interval_ms = 1
+
+[[steps]]
+op = "drain"
+id = "a"
+
+[[steps]]
+op = "request"
+raw = "GET /status/ HTTP/1.1\r\nHost: x\r\n\r\n"
+
+[[steps]]
+op = "close"
+id = "a"

@@ -1,0 +1,4 @@
+note = "B3: udpxrec -c error has a message"
+kind = "cli"
+app = "udpxrec"
+args = ["-T", "-c", "239.10.9.1", "-M", "1000", "out.ts"]

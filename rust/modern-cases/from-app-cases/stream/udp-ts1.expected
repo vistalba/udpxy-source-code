@@ -1,0 +1,15 @@
+=== 1 open a "GET /udp/239.10.1.2:6102/ HTTP/1.1\r\nHost: x\r\n\r\n"
+HTTP/1.1 200 OK\r
+Server: udpxy/1.0-25.2\r
+Date: [HTTPDATE]\r
+Content-Type: application/octet-stream\r
+Cache-Control: no-cache\r
+Connection: close\r
+\r
+
+=== 2 send 50x ts1 -> 239.10.1.2:6102
+=== 3 drain a: len=9400 sha256=ac96e5d1aaea08fa6739631a699de8f5eafca1ce97b65ffb86e7ac3fe344cfbe eof=false
+=== 4 close a
+=== server exit: code 0
+--- stdout
+--- stderr

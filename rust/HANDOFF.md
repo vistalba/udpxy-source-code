@@ -1,5 +1,13 @@
 # Handoff
 
+## Checkpoint modern (2026-12-01) — branch `claude/rust-modern`, image `:modern`
+- Default: HTTP/1.1 (Date, Content-Length, Connection: close, HEAD, 400/404/405/408/414/503),
+  likely issues A3, A8, B1–B10, B13–B15, B18–B26, C1, C6 fixed. `UDPXY_COMPAT=legacy` = original.
+- Tests: legacy parity 106/106 (+7 +3), modern-cases 152/152, client matrix (ffprobe, ffmpeg
+  Jellyfin/Plex patterns, VLC TS/RTP, iOS AppleCoreMedia headers, HEAD, Chrome) all green locally and
+  against the image; healthcheck healthy in both modes.
+- Details: `MODERN.md`, ADR-014.
+
 ## Checkpoint optimized (2026-12-01) — branch `claude/rust-optimized`, image `:optimized`
 - Stability: immediate stop/restart with reaping, complete writes, monotonic clocks, split
   requests, fork-failure answer, healthcheck, `exec` entrypoint (docker stop ~60 ms).

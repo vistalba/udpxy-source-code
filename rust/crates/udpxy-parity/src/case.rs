@@ -29,6 +29,9 @@ pub struct Spec {
     pub env: BTreeMap<String, String>,
     #[serde(default)]
     pub steps: Vec<Step>,
+    /// rec: create `{OUT}` with junk before starting (overwrite test).
+    #[serde(default)]
+    pub precreate_out: bool,
     /// Free text: what the case covers.
     #[serde(default)]
     pub note: String,

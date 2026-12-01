@@ -1,0 +1,13 @@
+=== 1 request "HEAD /udp/10.1.2.3:5000/ HTTP/1.1\r\nHost: x\r\n\r\n"
+HTTP/1.1 400 Bad Request\r
+Server: udpxy/1.0-25.2\r
+Date: [HTTPDATE]\r
+Content-Type: text/plain; charset=utf-8\r
+Content-Length: 41\r
+Cache-Control: no-store\r
+Connection: close\r
+\r
+
+=== server exit: code 0
+--- stdout
+--- stderr

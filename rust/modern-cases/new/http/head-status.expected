@@ -1,0 +1,13 @@
+=== 1 request "HEAD /status/ HTTP/1.1\r\nHost: x\r\n\r\n"
+HTTP/1.1 200 OK\r
+Server: udpxy/1.0-25.2\r
+Date: [HTTPDATE]\r
+Content-Type: text/html; charset=utf-8\r
+Content-Length: [LEN]\r
+Cache-Control: no-store\r
+Connection: close\r
+\r
+
+=== server exit: code 0
+--- stdout
+--- stderr

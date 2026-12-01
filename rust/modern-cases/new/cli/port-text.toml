@@ -1,0 +1,4 @@
+note = "B2: the message shows the input"
+kind = "cli"
+app = "udpxy"
+args = ["-T", "-p", "abc"]

@@ -1,0 +1,4 @@
+note = "B1: udpxrec -i 70000 rejected"
+kind = "cli"
+app = "udpxrec"
+args = ["-T", "-c", "239.10.9.1:6901", "-i", "70000", "-M", "1000", "out.ts"]

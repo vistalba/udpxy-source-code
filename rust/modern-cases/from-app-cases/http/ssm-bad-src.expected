@@ -1,0 +1,14 @@
+=== 1 request "GET /udp/foo@239.1.1.1:5000/ HTTP/1.1\r\nHost: x\r\n\r\n"
+HTTP/1.1 400 Bad Request\r
+Server: udpxy/1.0-25.2\r
+Date: [HTTPDATE]\r
+Content-Type: text/plain; charset=utf-8\r
+Content-Length: 40\r
+Cache-Control: no-store\r
+Connection: close\r
+\r
+400 Bad Request: invalid source address
+
+=== server exit: code 0
+--- stdout
+--- stderr

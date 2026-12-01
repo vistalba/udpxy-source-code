@@ -1,0 +1,15 @@
+=== 1 request "OPTIONS * HTTP/1.1\r\nHost: x\r\n\r\n"
+HTTP/1.1 405 Method Not Allowed\r
+Server: udpxy/1.0-25.2\r
+Date: [HTTPDATE]\r
+Content-Type: text/plain; charset=utf-8\r
+Content-Length: 56\r
+Cache-Control: no-store\r
+Allow: GET, HEAD\r
+Connection: close\r
+\r
+405 Method Not Allowed: only GET and HEAD are supported
+
+=== server exit: code 0
+--- stdout
+--- stderr

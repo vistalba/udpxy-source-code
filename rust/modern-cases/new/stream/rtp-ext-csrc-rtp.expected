@@ -1,0 +1,14 @@
+=== 1 open a "GET /rtp/239.10.13.2:6961/ HTTP/1.1\r\nHost: x\r\n\r\n"
+HTTP/1.1 200 OK\r
+Server: udpxy/1.0-25.2\r
+Date: [HTTPDATE]\r
+Content-Type: application/octet-stream\r
+Cache-Control: no-cache\r
+Connection: close\r
+\r
+
+=== 2 send 30x rtp-ext-csrc -> 239.10.13.2:6961
+=== 3 drain a: len=39480 sha256=cb42f34c87b032402cde1f47c6201831e60af167fe09e282290cb89f97e38149 eof=false
+=== server exit: code 0
+--- stdout
+--- stderr

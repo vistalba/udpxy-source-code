@@ -1,0 +1,4 @@
+exit: code 1
+--- stdout
+--- stderr
+Invalid value for max time to hold buffered data: [-2]

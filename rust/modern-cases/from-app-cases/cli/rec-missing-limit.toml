@@ -1,0 +1,4 @@
+note = "neither -M nor -e"
+kind = "cli"
+app = "udpxrec"
+args = ["-T", "-c", "239.10.9.1:6901", "out.ts"]

@@ -1,0 +1,26 @@
+note = "restart terminates active client"
+kind = "server"
+app = "udpxy"
+args = ["-T", "-a", "127.0.0.1", "-p", "{PORT}", "-m", "127.0.0.1"]
+
+[[steps]]
+op = "open"
+id = "a"
+raw = "GET /udp/239.10.0.3:6003/ HTTP/1.1\r\nHost: x\r\n\r\n"
+
+[[steps]]
+op = "request"
+raw = "GET /restart/ HTTP/1.1\r\nHost: x\r\n\r\n"
+
+[[steps]]
+op = "drain"
+id = "a"
+idle_ms = 1500
+
+[[steps]]
+op = "sleep"
+ms = 300
+
+[[steps]]
+op = "request"
+raw = "GET /status/ HTTP/1.1\r\nHost: x\r\n\r\n"

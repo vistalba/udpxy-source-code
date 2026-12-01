@@ -1,0 +1,4 @@
+note = "-c above max"
+kind = "cli"
+app = "udpxy"
+args = ["-T", "-p", "4022", "-c", "5001"]

@@ -112,6 +112,9 @@ fn run_server(ctx: &Ctx<'_>, spec: &Spec) -> Result<String, String> {
 fn run_rec(ctx: &Ctx<'_>, spec: &Spec, name: &str) -> Result<String, String> {
     let out: PathBuf = ctx.workdir.join(format!("{}.rec", name.replace('/', "_")));
     let _ = std::fs::remove_file(&out);
+    if spec.precreate_out {
+        std::fs::write(&out, b"old content that must be replaced").map_err(|e| e.to_string())?;
+    }
     let sp = spawn(command(ctx, spec, None, Some(&out)), ctx)?;
 
     let mut t = String::new();

@@ -1,0 +1,20 @@
+note = "A8: RTP with CSRCs + extension stripped per RFC 3550 via /udp/"
+kind = "server"
+args = ["-T", "-a", "127.0.0.1", "-p", "{PORT}", "-m", "127.0.0.1"]
+
+[[steps]]
+op = "open"
+id = "a"
+raw = "GET /udp/239.10.13.1:6960/ HTTP/1.1\r\nHost: x\r\n\r\n"
+
+[[steps]]
+op = "send"
+group = "239.10.13.1"
+port = 6960
+payload = "rtp-ext-csrc"
+count = 30
+
+[[steps]]
+op = "drain"
+id = "a"
+idle_ms = 1000

@@ -1,0 +1,16 @@
+note = "B24: a 15-character group address works with -c"
+kind = "rec"
+app = "udpxrec"
+args = ["-T", "-m", "127.0.0.1", "-c", "239.100.100.100:6981", "-M", "6580", "{OUT}"]
+
+[[steps]]
+op = "sleep"
+ms = 400
+
+[[steps]]
+op = "send"
+group = "239.100.100.100"
+port = 6981
+payload = "ts"
+count = 10
+interval_ms = 5

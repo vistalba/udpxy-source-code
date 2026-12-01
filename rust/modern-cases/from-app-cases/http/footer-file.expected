@@ -1,0 +1,15 @@
+=== 1 open a "GET /udp/239.10.7.1:6701/ HTTP/1.1\r\nHost: x\r\n\r\n"
+HTTP/1.1 200 OK\r
+Server: udpxy/1.0-25.2\r
+Date: [HTTPDATE]\r
+Content-Type: application/octet-stream\r
+Cache-Control: no-cache\r
+X-Footer: from-file
+\r
+Connection: close\r
+\r
+
+=== 2 close a
+=== server exit: code 0
+--- stdout
+--- stderr

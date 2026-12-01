@@ -1,0 +1,41 @@
+note = "an invalid datagram inside an RTP stream is skipped (C ends the relay)"
+kind = "server"
+args = ["-T", "-a", "127.0.0.1", "-p", "{PORT}", "-m", "127.0.0.1"]
+
+[[steps]]
+op = "open"
+id = "a"
+raw = "GET /rtp/239.10.13.6:6965/ HTTP/1.1\r\nHost: x\r\n\r\n"
+
+[[steps]]
+op = "send"
+group = "239.10.13.6"
+port = 6965
+payload = "rtp"
+count = 20
+
+[[steps]]
+op = "send"
+group = "239.10.13.6"
+port = 6965
+payload = "raw"
+count = 1
+
+[[steps]]
+op = "send"
+group = "239.10.13.6"
+port = 6965
+payload = "empty"
+count = 1
+
+[[steps]]
+op = "send"
+group = "239.10.13.6"
+port = 6965
+payload = "rtp"
+count = 20
+
+[[steps]]
+op = "drain"
+id = "a"
+idle_ms = 1000

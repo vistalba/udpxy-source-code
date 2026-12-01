@@ -79,7 +79,13 @@ pub fn parse_request_line(buf: &[u8]) -> Result<RequestLine, ParseError> {
     let method = match method {
         b"GET" => Method::Get,
         b"HEAD" => Method::Head,
-        m => Method::Other(String::from_utf8_lossy(m).into_owned()),
+        m => {
+            // Any other method gets 405, whatever its target (e.g. `OPTIONS *`).
+            return Ok(RequestLine {
+                method: Method::Other(String::from_utf8_lossy(m).into_owned()),
+                path: Vec::new(),
+            });
+        }
     };
     let path = origin_path(target).ok_or(ParseError::BadRequest)?;
     if path.iter().any(|&c| c < 0x21 || c == 0x7f) {

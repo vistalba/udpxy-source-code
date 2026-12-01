@@ -1,0 +1,20 @@
+note = "Jellyfin (ffmpeg/Lavf) request headers"
+kind = "server"
+args = ["-T", "-a", "127.0.0.1", "-p", "{PORT}", "-m", "127.0.0.1"]
+
+[[steps]]
+op = "open"
+id = "a"
+raw = "GET /udp/239.10.14.2:6971/ HTTP/1.1\r\nUser-Agent: Lavf/61.7.100\r\nAccept: */*\r\nRange: bytes=0-\r\nConnection: close\r\nHost: 127.0.0.1:4022\r\nIcy-MetaData: 1\r\n\r\n"
+
+[[steps]]
+op = "send"
+group = "239.10.14.2"
+port = 6971
+payload = "rtp"
+count = 50
+
+[[steps]]
+op = "drain"
+id = "a"
+idle_ms = 1000

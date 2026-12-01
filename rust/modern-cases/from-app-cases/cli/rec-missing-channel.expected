@@ -1,0 +1,4 @@
+exit: code 1
+--- stdout
+--- stderr
+Must specify multicast channel to record from

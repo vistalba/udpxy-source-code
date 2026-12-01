@@ -1,0 +1,4 @@
+note = "B2: port > 65535 rejected"
+kind = "cli"
+app = "udpxy"
+args = ["-T", "-p", "70000"]

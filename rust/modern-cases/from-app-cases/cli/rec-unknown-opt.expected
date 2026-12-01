@@ -1,0 +1,5 @@
+exit: code 1
+--- stdout
+--- stderr
+udpxrec: invalid option -- 'x'
+Unrecognized option: [-x]

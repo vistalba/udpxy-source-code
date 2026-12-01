@@ -1,0 +1,4 @@
+note = "-m unknown interface"
+kind = "cli"
+app = "udpxy"
+args = ["-T", "-p", "4022", "-m", "nosuchif0"]

@@ -1,0 +1,4 @@
+note = "no arguments -> usage"
+kind = "cli"
+app = "udpxrec"
+args = []

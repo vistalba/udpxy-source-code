@@ -1,0 +1,14 @@
+=== 1 open a "GET /udp/239.10.14.4:6973/ HTTP/1.1\r\nHost: 127.0.0.1:4022\r\nX-Playback-Session-Id: 0F8C5E1A-2B3C-4D5E-8F90-1234567890AB\r\nRange: bytes=0-1\r\nAccept: */*\r\nUser-Agent: AppleCoreMedia/1.0.0.22A3354 (iPhone; U; CPU OS 18_0 like Mac OS X; en_us)\r\nAccept-Language: de-CH,de;q=0.9\r\nAccept-Encoding: identity\r\nConnection: keep-alive\r\n\r\n"
+HTTP/1.1 200 OK\r
+Server: udpxy/1.0-25.2\r
+Date: [HTTPDATE]\r
+Content-Type: application/octet-stream\r
+Cache-Control: no-cache\r
+Connection: close\r
+\r
+
+=== 2 send 50x rtp -> 239.10.14.4:6973
+=== 3 drain a: len=65800 sha256=64c439a9e96e2c9dcc18f37a70ad7324e469bd0299329b1204cebb8477bdd66c eof=false
+=== server exit: code 0
+--- stdout
+--- stderr

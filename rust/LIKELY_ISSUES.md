@@ -80,3 +80,15 @@ in all recorded cases, `n/a` = code path not compiled in the production build.
 | B27 | fixed: monotonic millisecond clock for `-H` |
 | C2 | improved: `exec` in the entrypoint (udpxy is PID 1); `-T` still required |
 | new | split requests answered; fork() failure answered with 500 |
+
+## Status on branch `claude/rust-modern` (default mode; `UDPXY_COMPAT=legacy` keeps the original)
+| ID | Status |
+|---|---|
+| A3, A8 | fixed |
+| B1, B2, B3, B4, B5, B6 | fixed |
+| B7, B8, B9 | fixed (HTTP/1.1, see `MODERN.md`) |
+| B10, B13, B14, B15 | fixed |
+| B18, B19, B20, B22, B24, B26 | fixed |
+| C1, C6 | fixed (README lists all variables; flags work on musl) |
+| B11, B21, A11 | kept on purpose (documented) |
+| A7, B23, C3, C4, C5 | unchanged / not applicable |
