@@ -48,6 +48,9 @@ in all recorded cases, `n/a` = code path not compiled in the production build.
 | B21 | `udpxrec` | Without `-m` the group is joined on `INADDR_ANY` (default-route interface). | — |
 | B22 | `udpxrec` | Exit log line prints an empty program name (`app_finfo` never filled): `" is exiting with rc=[…]"`. | — |
 | B24 | `ifaddr.c` `get_addrport` | `udpxrec -c` with a 15-character group address (e.g. `239.100.100.100:5000`) is rejected silently (`i >= len` check after the colon). | — |
+| B25 | relay `pause_detect` | Only called for blocked writes, so the pause start time is never reset: with `UDPXY_ALLOW_PAUSES`, a second, short pause long after the first one disconnects the client immediately. | — |
+| B26 | `udpxrec` `record` | The permission bits are OR-ed into the `open()` flags; `S_IWUSR` (0200) equals `O_EXCL` on Linux, so an **existing destination file is never overwritten** (exit 3, `File exists`). | — |
+| B27 | `dpkt.c` `read_data` | The hold timeout `-H` is measured with `time()` in whole seconds: a batch is flushed as soon as the wall-clock second changes, so batching with `-R > 1` depends on timing. | `stream/rmsgs-*` use `-H -1` for determinism |
 | B23 | status page | Buffer of 4096 + 512/client bytes; a page longer than that would be silently truncated (not reachable with current templates). | — |
 
 ## C. Documentation / operations

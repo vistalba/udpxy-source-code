@@ -18,25 +18,28 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
-      - name: Build C original (oracle)
-        working-directory: chipmunk
-        run: make
+      - name: Enable multicast on loopback
+        run: sudo ip link set lo multicast on
       - run: cargo fmt --all --check
-      - run: cargo clippy --workspace --all-targets -- -D warnings
-      - run: cargo test --workspace
+      - run: cargo clippy --workspace --all-targets --features udpxy-core/c-oracle -- -D warnings
+      # Unit, robustness and differential tests (C functions compiled from chipmunk/).
+      - run: cargo test --workspace --features udpxy-core/c-oracle
 
-  cross-armv7:
+  cross:
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        target: [armv7-unknown-linux-gnueabihf, aarch64-unknown-linux-gnu, armv7-unknown-linux-musleabihf]
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo install cross --locked
-      - run: cross build --release --target armv7-unknown-linux-gnueabihf
-      - run: cross test --target armv7-unknown-linux-gnueabihf
+      - run: cross build --release --target ${{ matrix.target }} -p udpxy-app
+      - run: cross test --target ${{ matrix.target }} -p udpxy-core -p udpxy-net
 
-  parity-oracle:
-    # Replays all recorded cases against the C original: proves the recordings
-    # are stable on a different host before the Rust port is measured against them.
+  parity:
+    # Replays every recorded case against the C original (stability of the
+    # recordings) and against the Rust build (the port is correct).
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -46,4 +49,10 @@ jobs:
       - name: Build C original
         working-directory: chipmunk
         run: make
-      - run: cargo run --release -p udpxy-parity -- replay --bin ../chipmunk/udpxy
+      - run: cargo build --release
+      - name: Replay against C
+        run: ./target/release/parity replay --bin ../chipmunk/udpxy
+      - name: Replay against Rust
+        run: ./target/release/parity replay --bin target/release/udpxy
+      - name: Benchmark C vs Rust
+        run: ./target/release/parity bench --bin ../chipmunk/udpxy --bin target/release/udpxy --clients 10 --seconds 5 --rate 5000

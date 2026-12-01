@@ -1,7 +1,7 @@
-note = "-B 64Kb -R 5"
+note = "-B 64Kb -R 5 -H -1: batches of exactly 5 datagrams"
 kind = "server"
 app = "udpxy"
-args = ["-T", "-a", "127.0.0.1", "-p", "{PORT}", "-m", "127.0.0.1", "-B", "64Kb", "-R", "5"]
+args = ["-T", "-a", "127.0.0.1", "-p", "{PORT}", "-m", "127.0.0.1", "-B", "64Kb", "-R", "5", "-H", "-1"]
 
 [[steps]]
 op = "open"

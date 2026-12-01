@@ -1,6 +1,6 @@
 note = "2632-byte TS datagrams with -B 64Kb -R 4 (first datagram limited to 1500 bytes while probing)"
 kind = "server"
-args = ["-T", "-a", "127.0.0.1", "-p", "{PORT}", "-m", "127.0.0.1", "-B", "64Kb", "-R", "4"]
+args = ["-T", "-a", "127.0.0.1", "-p", "{PORT}", "-m", "127.0.0.1", "-B", "64Kb", "-R", "4", "-H", "-1"]
 
 [[steps]]
 op = "open"

@@ -1,0 +1,7 @@
+# Build context hygiene for rust/docker/c-original.Dockerfile (context = repo root)
+chipmunk/*.o
+chipmunk/udpxy
+chipmunk/udpxrec
+chipmunk/udpxy.dep
+rust/target
+.git

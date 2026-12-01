@@ -1,7 +1,7 @@
-note = "-B 32Kb -R -1 -H 1"
+note = "-B 32Kb -R -1 -H -1: flushed only when the buffer is full; the remainder stays buffered"
 kind = "server"
 app = "udpxy"
-args = ["-T", "-a", "127.0.0.1", "-p", "{PORT}", "-m", "127.0.0.1", "-B", "32Kb", "-R", "-1", "-H", "1"]
+args = ["-T", "-a", "127.0.0.1", "-p", "{PORT}", "-m", "127.0.0.1", "-B", "32Kb", "-R", "-1", "-H", "-1"]
 
 [[steps]]
 op = "open"

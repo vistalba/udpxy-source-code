@@ -1,5 +1,7 @@
 # Plan: Komplette Migration udpxy/udpxrec → Rust
 
+> **Status (2026-12-01): completed.** Results and open decisions: `HANDOFF.md`; usage and Docker: `README.md`.
+
 ## Context
 udpxy (C, ~8.8k LOC in `chipmunk/`, GPLv3, upstream unmaintained) relayt UDP/RTP-Multicast nach HTTP; `udpxrec` (gleiches Binary, Dispatch via `argv[0]`) zeichnet Multicast in Dateien auf. Ziel: vollständiger Rust-Ersatz, verhaltensgleich, auf Branch `claude/rust-migration-plan-sjwqdl`. Methodik nach Skill *rust-anything* (ADRs, Glossar, aufgezeichnete Ground-Truth-Cases, „done = gate passes"), angepasst an die Nutzerentscheide:
 

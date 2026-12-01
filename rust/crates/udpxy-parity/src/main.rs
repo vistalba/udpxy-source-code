@@ -9,6 +9,7 @@
 //! file when the runs differ (noise must be normalized or the case fixed first).
 //! `replay` compares a build's transcript with the `.expected` files.
 
+mod bench;
 mod case;
 mod normalize;
 mod payload;
@@ -68,7 +69,64 @@ fn main() -> ExitCode {
     }
 }
 
+fn bench_main() -> Result<bool, String> {
+    let mut it = std::env::args().skip(2);
+    let mut bins = Vec::new();
+    let mut o = bench::BenchOpt {
+        clients: 10,
+        seconds: 10,
+        rate: 5000,
+        extra_args: Vec::new(),
+    };
+    while let Some(a) = it.next() {
+        let mut val = || it.next().ok_or_else(|| format!("{a} needs a value"));
+        match a.as_str() {
+            "--bin" => bins.push(PathBuf::from(val()?)),
+            "--clients" => o.clients = val()?.parse().map_err(|e| format!("--clients: {e}"))?,
+            "--seconds" => o.seconds = val()?.parse().map_err(|e| format!("--seconds: {e}"))?,
+            "--rate" => o.rate = val()?.parse().map_err(|e| format!("--rate: {e}"))?,
+            "--" => o.extra_args = it.by_ref().collect(),
+            _ => return Err("usage: parity bench --bin A [--bin B] [--clients N] [--seconds S] [--rate PPS] [-- udpxy args]".into()),
+        }
+    }
+    println!(
+        "{} clients, {} s, {} datagrams/s of 1316 bytes ({:.1} Mbit/s per client)\n",
+        o.clients,
+        o.seconds,
+        o.rate,
+        o.rate as f64 * 1316.0 * 8.0 / 1e6
+    );
+    println!(
+        "{:<40} {:>10} {:>10} {:>9} {:>9}",
+        "binary", "sent MB", "min rcv MB", "CPU s", "RSS MB"
+    );
+    for b in bins {
+        let r = bench::run(&b, &o)?;
+        println!(
+            "{:<40} {:>10.1} {:>10.1} {:>9.2} {:>9.1}",
+            b.display()
+                .to_string()
+                .chars()
+                .rev()
+                .take(40)
+                .collect::<String>()
+                .chars()
+                .rev()
+                .collect::<String>(),
+            r.sent_bytes as f64 / 1e6,
+            r.min_client_bytes as f64 / 1e6,
+            r.cpu_seconds,
+            r.rss_kb as f64 / 1024.0
+        );
+        let _ = r.max_client_bytes;
+    }
+    Ok(true)
+}
+
 fn real_main() -> Result<bool, String> {
+    if std::env::args().nth(1).as_deref() == Some("bench") {
+        return bench_main();
+    }
     let args = parse_args()?;
     let cases = case::load_all(&args.cases, args.filter.as_deref())?;
     if cases.is_empty() {

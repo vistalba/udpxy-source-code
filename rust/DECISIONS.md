@@ -35,3 +35,32 @@ Same binary, dispatch on `argv[0]`, installed with a `udpxrec` symlink as today.
 Status: accepted (2026-12-01)
 Runtime: `nix`, `socket2`, `libc`, `lexopt`. Dev: `proptest`, `cc`, `trycmd`. No tokio, no clap
 (binary size on ARMv7, getopt-exact usage/errors written by hand).
+
+## ADR-007: Use the platform libc `getopt`
+Status: accepted (2026-12-01) — supersedes the "own getopt" idea in the plan
+Argument permutation and error texts differ between glibc (`invalid option -- 'x'`) and musl
+(`unrecognized option: x`). The current Docker image is Alpine/musl. Calling libc `getopt(3)`
+through a small wrapper (`udpxy-app/src/getopt.rs`) makes the Rust build behave exactly like
+the C build on the same libc. Proven: glibc 106/106 and musl 106/106 replay.
+
+## ADR-008: libc for C number/address parsing
+Status: accepted (2026-12-01)
+`atoi`, `strtol`, `strtod`, `inet_aton`, `inet_pton` are called through libc instead of being
+re-implemented. The differential tests found that a Rust re-implementation diverged from glibc
+(`inet_aton("0x ")`), and musl differs from glibc again. Pure FFI calls with NUL-safe wrappers
+(`udpxy-core/src/cstr.rs`).
+
+## ADR-009: Docker image `udpxy-rust`
+Status: accepted (2026-12-01)
+Drop-in for `vistalba/udpxy`: Alpine runtime, `/usr/local/bin/udpxy` (static musl binary),
+same `ENTRYPOINT ["sh","-c","/usr/local/bin/udpxy ${UDPXY_OPTS}"]`, plus a `udpxrec` symlink.
+Base images are pinned (`rust:1.100-alpine3.24`, `alpine:3.24`) instead of `alpine:latest`.
+Platforms: linux/amd64, linux/arm64, linux/arm/v7. Publishing to a registry only on manual
+workflow dispatch.
+
+## ADR-010: Actual dependency set (supersedes ADR-006)
+Status: accepted (2026-12-01)
+Runtime: `libc` and `socket2` only. `nix`, `lexopt`, `trycmd` were not needed: process control is
+a handful of syscalls wrapped in `udpxy-app/src/sys.rs`, option parsing is libc `getopt`
+(ADR-007), CLI cases are covered by the parity harness. Dev/test: `proptest`, `cc` (C oracle).
+The harness crate `udpxy-parity` (not shipped) uses `regex`, `serde`, `toml`, `sha2`.
