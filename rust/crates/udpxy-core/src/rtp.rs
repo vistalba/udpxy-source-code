@@ -62,6 +62,9 @@ pub fn hdrlen(buf: &[u8]) -> Result<usize, HdrErr> {
     if buf.len() < RTP_HDR_SIZE {
         return Err(HdrErr::NeedMore);
     }
+    if crate::compat::modern() {
+        return hdrlen_rfc3550(buf);
+    }
     let pt = buf[1] & 0x7F;
     let csrc = i64::from(buf[0] & 0x0F);
     let ext = buf[0] & 0x10 != 0;
@@ -88,6 +91,28 @@ pub fn hdrlen(buf: &[u8]) -> Result<usize, HdrErr> {
     Ok(front as usize)
 }
 
+/// Header length per RFC 3550 (modern mode): the extension header follows the
+/// CSRC list, all fields are unsigned (fixes LIKELY_ISSUES A8).
+fn hdrlen_rfc3550(buf: &[u8]) -> Result<usize, HdrErr> {
+    let pt = buf[1] & 0x7F;
+    let front = match pt {
+        P_MPGA | P_MPGV => 4,
+        P_MPGTS => 0,
+        _ => {
+            tmlog!("RTP_process: Unsupported payload type [{pt}]\n");
+            return Err(HdrErr::Unsupported);
+        }
+    };
+    let mut off = RTP_HDR_SIZE + 4 * usize::from(buf[0] & 0x0F);
+    if buf[0] & 0x10 != 0 {
+        let (Some(&hi), Some(&lo)) = (buf.get(off + 2), buf.get(off + 3)) else {
+            return Err(HdrErr::NeedMore);
+        };
+        off += 4 + 4 * usize::from(u16::from_be_bytes([hi, lo]));
+    }
+    Ok(front + off)
+}
+
 /// `RTP_process` with `verify = 1`: the payload range `(offset, len)` inside
 /// `buf`, or `None` if the packet must be dropped.
 pub fn payload(buf: &[u8]) -> Option<(usize, usize)> {
@@ -95,11 +120,13 @@ pub fn payload(buf: &[u8]) -> Option<(usize, usize)> {
         return None;
     }
     let front = hdrlen(buf).ok()?;
-    let back: usize = if buf[0] & 0x20 != 0 {
+    let back: usize = if buf[0] & 0x20 == 0 {
+        0
+    } else if crate::compat::modern() {
+        usize::from(buf[buf.len() - 1])
+    } else {
         // pad_len is read through `char` and assigned to size_t
         cbyte(buf[buf.len() - 1]) as usize
-    } else {
-        0
     };
     let len = buf.len();
     let skip = front.wrapping_add(back);
@@ -150,17 +177,36 @@ mod tests {
     }
 
     #[test]
-    fn csrc_and_extension() {
-        let mut p = hdr(P_MPGTS, 2, true);
-        p.extend([0xBE, 0xDE, 0x00, 0x01, 1, 2, 3, 4]);
-        p.extend([0x47u8; 188]);
-        // C reads the extension length at the fixed offset 14, i.e. inside the
-        // CSRC list when CC > 0 (LIKELY_ISSUES A8): CSRC bytes 0,0 → 0 words.
-        assert_eq!(hdrlen(&p), Ok(12 + 8 + 4));
-        p[14] = 0;
-        p[15] = 1;
-        assert_eq!(hdrlen(&p), Ok(12 + 8 + 8));
-        assert_eq!(payload(&p), Some((28, 188)));
+    fn csrc_and_extension_legacy() {
+        crate::compat::with_legacy(true, || {
+            let mut p = hdr(P_MPGTS, 2, true);
+            p.extend([0xBE, 0xDE, 0x00, 0x01, 1, 2, 3, 4]);
+            p.extend([0x47u8; 188]);
+            // C reads the extension length at the fixed offset 14, i.e. inside the
+            // CSRC list when CC > 0 (LIKELY_ISSUES A8): CSRC bytes 0,0 → 0 words.
+            assert_eq!(hdrlen(&p), Ok(12 + 8 + 4));
+            p[14] = 0;
+            p[15] = 1;
+            assert_eq!(hdrlen(&p), Ok(12 + 8 + 8));
+            assert_eq!(payload(&p), Some((28, 188)));
+        });
+    }
+
+    #[test]
+    fn csrc_and_extension_rfc3550() {
+        crate::compat::with_legacy(false, || {
+            let mut p = hdr(P_MPGTS, 2, true);
+            p.extend([0xBE, 0xDE, 0x00, 0x01, 1, 2, 3, 4]);
+            p.extend([0x47u8; 188]);
+            assert_eq!(hdrlen(&p), Ok(12 + 8 + 8));
+            assert_eq!(payload(&p), Some((28, 188)));
+            // 0x80 words: unsigned in modern mode on every platform
+            let mut q = hdr(P_MPGTS, 0, true);
+            q.extend([0xBE, 0xDE, 0x00, 0x80]);
+            q.extend(vec![0u8; 512]);
+            q.extend([0x47u8; 188]);
+            assert_eq!(hdrlen(&q), Ok(12 + 4 + 512));
+        });
     }
 
     #[test]

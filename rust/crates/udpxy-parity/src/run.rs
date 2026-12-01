@@ -23,6 +23,8 @@ pub struct Ctx<'a> {
     pub workdir: &'a Path,
     /// Absolute path of the cases directory (`{CASES}` in env values).
     pub cases: &'a Path,
+    /// Extra environment for every case (`--env KEY=VAL`), e.g. `UDPXY_COMPAT=legacy`.
+    pub extra_env: &'a [(String, String)],
 }
 
 pub fn run(ctx: &Ctx<'_>, case: &Case) -> Result<String, String> {
@@ -50,6 +52,9 @@ fn command(ctx: &Ctx<'_>, spec: &Spec, port: Option<u16>, out: Option<&Path>) ->
     cmd.env("PATH", "/usr/bin:/bin");
     cmd.env("TZ", "UTC");
     cmd.env("LC_ALL", "C");
+    for (k, v) in ctx.extra_env {
+        cmd.env(k, v);
+    }
     let cases = ctx.cases.to_string_lossy();
     for (k, v) in &spec.env {
         cmd.env(k, v.replace("{CASES}", &cases));

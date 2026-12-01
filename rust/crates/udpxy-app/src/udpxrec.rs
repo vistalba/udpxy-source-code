@@ -10,7 +10,7 @@ use std::os::fd::AsRawFd;
 use std::time::Duration;
 use udpxy_core::dstream::{self, DStream, Mode, ReadOpt};
 use udpxy_core::opt::{self, calc_buf_settings, UdpxrecOpt};
-use udpxy_core::{appinfo, cstr, ctime, log, mperror, tmlog, util};
+use udpxy_core::{appinfo, compat, cstr, ctime, log, mperror, tmlog, util};
 use udpxy_net::ifaddr;
 use udpxy_net::sock::{self, Membership};
 
@@ -26,7 +26,7 @@ usage: {app} [-v] [-b begin_time] [-e end_time] [-M maxfilesize] [-p pidfile] [-
 \t-M : maximum size of destination file\n\
 \t-p : pidfile for this process [MUST be specified if daemon]\n\
 \t-B : buffer size for inbound (multicast) data [default = {} bytes]\n\
-\t-R : maximum messages to store in buffer (-1 = all) [default = -1]\n\
+\t-R : maximum messages to store in buffer (-1 = all) [default = {}]\n\
 \t-T : do NOT run as a daemon [default = daemon if root]\n\
 \t-n : nice value increment [default = {}]\n\
 \t-m : name or address of multicast interface to read from\n\
@@ -50,6 +50,8 @@ Examples:\n\
 \twrite captured video to /videos/test2.mpg\n\
 \n  {}\n  {}\n\n",
         opt::DEFAULT_CACHE_LEN,
+        // modern: the real default (B5)
+        if compat::modern() { 1 } else { -1 },
         o.nice_incr,
         o.mcast_refresh,
         appinfo::COPYRIGHT_NOTICE,
@@ -105,14 +107,21 @@ pub fn main(args: &[OsString]) -> i32 {
                 }
             }
             Opt::Flag('e', Some(a)) => {
-                if o.bg_time == 0 {
+                let valid = ctime::a2time(&a, ctime::now()).is_ok();
+                // modern: announce the default start only for a valid -e (B4)
+                if o.bg_time == 0 && (compat::legacy() || valid) {
                     o.bg_time = ctime::now();
                     eprint_raw(&format!(
                         "Start-recording time defaults to now [{}]\n",
                         ctime::zasctime(o.bg_time)
                     ));
                 }
-                match ctime::a2time(&a, o.bg_time) {
+                let from = if o.bg_time == 0 {
+                    ctime::now()
+                } else {
+                    o.bg_time
+                };
+                match ctime::a2time(&a, from) {
                     Err(_) => {
                         eprint_raw(&format!("Invalid time: [{a}]\n"));
                         rc = 1;
@@ -194,7 +203,14 @@ pub fn main(args: &[OsString]) -> i32 {
                     o.rec_port = port;
                 }
                 // C fails without a message here (LIKELY_ISSUES B3).
-                Err(_) => rc = 1,
+                Err(_) => {
+                    if compat::modern() {
+                        eprint_raw(&format!(
+                            "Invalid multicast channel: [{a}] (expected ipv4addr:port)\n"
+                        ));
+                    }
+                    rc = 1;
+                }
             },
             Opt::Flag('s', Some(a)) => match ifaddr::get_ipv4_address(&a) {
                 Some(s) => o.ssm_addr = s,
@@ -204,8 +220,13 @@ pub fn main(args: &[OsString]) -> i32 {
                 }
             },
             Opt::Flag('i', Some(a)) => {
-                o.mcast_refresh = cstr::atoi(a.as_bytes()) as u16;
-                let r = o.mcast_refresh;
+                let v = cstr::atoi(a.as_bytes());
+                o.mcast_refresh = v as u16;
+                let r = if compat::modern() {
+                    v
+                } else {
+                    i32::from(o.mcast_refresh)
+                };
                 if r != 0 && !(30..=64000).contains(&r) {
                     eprint_raw(&format!(
                         "Invalid multicast refresh period [{r}] seconds, min=[30] sec, max=[64000] sec\n"
@@ -265,7 +286,11 @@ pub fn main(args: &[OsString]) -> i32 {
     }
 
     let rc = run(&mut o, no_daemon, custom_log);
-    tmlog!(" is exiting with rc=[{rc}]\n");
+    // C prints an empty program name here (B22)
+    tmlog!(
+        "{} is exiting with rc=[{rc}]\n",
+        if compat::modern() { "udpxrec" } else { "" }
+    );
     log::set_sink(log::Sink::Null);
     rc
 }
@@ -316,8 +341,9 @@ fn run(o: &mut UdpxrecOpt, no_daemon: bool, custom_log: bool) -> i32 {
             return 3;
         }
     }
+    let mut reuse = None;
     if o.bg_time != 0 {
-        let r = verify_channel(o);
+        let (r, sock) = verify_channel(o);
         if r != 0 || sys::must_quit() {
             return r;
         }
@@ -325,8 +351,11 @@ fn run(o: &mut UdpxrecOpt, no_daemon: bool, custom_log: bool) -> i32 {
         if r != 0 || sys::must_quit() {
             return r;
         }
+        // modern: recording starts now → keep the verified subscription, so no
+        // datagram is lost between the check and the start (B18)
+        reuse = sock;
     }
-    let rc = record(o);
+    let rc = record(o, reuse);
     if let Some(p) = &o.pidfile {
         sys::unlink_pidfile(p);
     }
@@ -376,11 +405,13 @@ fn subscribe(o: &UdpxrecOpt) -> Result<(Socket, Membership), i32> {
     Ok((s, m))
 }
 
-/// `verify_channel`: subscribe on a separate socket and read one datagram.
-fn verify_channel(o: &UdpxrecOpt) -> i32 {
+/// `verify_channel`: subscribe and wait for one datagram. Modern mode only
+/// peeks at it (`MSG_PEEK`) and returns the subscription for reuse when the
+/// recording starts immediately; C reads (consumes) it and unsubscribes.
+fn verify_channel(o: &UdpxrecOpt) -> (i32, Option<(Socket, Membership)>) {
     let (s, m) = match subscribe(o) {
         Ok(x) => x,
-        Err(rc) => return rc,
+        Err(rc) => return (rc, None),
     };
     let mut rc = 0;
     if let Err(e) = s.set_read_timeout(Some(Duration::from_secs(2))) {
@@ -391,7 +422,12 @@ fn verify_channel(o: &UdpxrecOpt) -> i32 {
         rc = 3;
     } else {
         let mut buf = [0u8; 16];
-        match sys::read(s.as_raw_fd(), &mut buf) {
+        let res = if compat::modern() {
+            sys::peek(s.as_raw_fd(), &mut buf)
+        } else {
+            sys::read(s.as_raw_fd(), &mut buf)
+        };
+        match res {
             Ok(n) if n > 0 => tmlog!("verify_channel: read [{n}] bytes from source channel\n"),
             other => {
                 let e = match other {
@@ -406,8 +442,11 @@ fn verify_channel(o: &UdpxrecOpt) -> i32 {
             }
         }
     }
+    if rc == 0 && compat::modern() && o.bg_time <= ctime::now() {
+        return (0, Some((s, m)));
+    }
     sock::close_mcast_listener(s, &m);
-    rc
+    (rc, None)
 }
 
 /// `wait_till`: sleep until `endtime`, printing progress every `update_sec`.
@@ -450,8 +489,17 @@ fn open_dest(path: &str) -> std::io::Result<std::os::fd::OwnedFd> {
     use std::os::fd::FromRawFd;
     let cpath = CString::new(path).map_err(|_| std::io::Error::from_raw_os_error(libc::EINVAL))?;
     let mode = libc::S_IRUSR | libc::S_IWUSR | libc::S_IRGRP | libc::S_IROTH;
-    let flags =
-        libc::O_CREAT | libc::O_TRUNC | libc::O_WRONLY | (mode as libc::c_int) | libc::O_LARGEFILE;
+    let flags = if compat::modern() {
+        // modern: overwrite as intended, but never through a symlink (B26)
+        libc::O_CREAT
+            | libc::O_TRUNC
+            | libc::O_WRONLY
+            | libc::O_NOFOLLOW
+            | libc::O_CLOEXEC
+            | libc::O_LARGEFILE
+    } else {
+        libc::O_CREAT | libc::O_TRUNC | libc::O_WRONLY | (mode as libc::c_int) | libc::O_LARGEFILE
+    };
     // SAFETY: cpath is a valid C string; the returned descriptor is owned below.
     let fd = unsafe { libc::open(cpath.as_ptr(), flags, mode) };
     if fd < 0 {
@@ -462,10 +510,16 @@ fn open_dest(path: &str) -> std::io::Result<std::os::fd::OwnedFd> {
 }
 
 /// `record`: the recording loop.
-fn record(o: &UdpxrecOpt) -> i32 {
+fn record(o: &UdpxrecOpt, reuse: Option<(Socket, Membership)>) -> i32 {
     let bufsize = usize::try_from(o.bufsize).unwrap_or(0);
+    // modern: room for a complete datagram (B15)
+    let bufsize = if compat::modern() {
+        bufsize.max(dstream::MAX_DATAGRAM)
+    } else {
+        bufsize
+    };
     let mut data = vec![0u8; bufsize];
-    let (s, m) = match subscribe(o) {
+    let (s, m) = match reuse.map_or_else(|| subscribe(o), Ok) {
         Ok(x) => x,
         Err(rc) => return rc,
     };
@@ -529,11 +583,45 @@ fn record(o: &UdpxrecOpt) -> i32 {
                 }
             }
             let Some(nrcv) = dstream::read_data(ds, &mut src, &mut data, &ropt) else {
-                rc = 3;
+                // modern: the end time (SIGALRM) or a stop signal is a normal end (B19)
+                rc = if compat::modern() && sys::must_quit() {
+                    0
+                } else {
+                    3
+                };
                 break;
             };
             if n_total == 0 {
                 tmlog!("Recording to file=[{dst}] started.\n");
+            }
+            if nrcv > 0 && compat::modern() && o.max_fsize > 0 {
+                // modern: fill the file up to exactly -M bytes (B20)
+                let left = u64::try_from(o.max_fsize)
+                    .unwrap_or(0)
+                    .saturating_sub(n_total);
+                let mut segs: Vec<(usize, usize)> = if ds.is_scattered() {
+                    ds.segments().to_vec()
+                } else {
+                    vec![(0, nrcv)]
+                };
+                let mut budget = usize::try_from(left).unwrap_or(usize::MAX);
+                for seg in segs.iter_mut() {
+                    seg.1 = seg.1.min(budget);
+                    budget -= seg.1;
+                }
+                let nwr = stream::write_segments(dfd, &data, &segs, true, &mut iov);
+                if nwr < 0 {
+                    rc = 3;
+                    break;
+                }
+                n_total = n_total.wrapping_add(nwr as u64);
+                if ds.is_scattered() {
+                    ds.reset_registry();
+                }
+                if n_total >= u64::try_from(o.max_fsize).unwrap_or(0) || ds.take_ended() {
+                    break;
+                }
+                continue;
             }
             if nrcv > 0 {
                 if o.max_fsize != 0 && (n_total + nrcv as u64) as i64 >= o.max_fsize {

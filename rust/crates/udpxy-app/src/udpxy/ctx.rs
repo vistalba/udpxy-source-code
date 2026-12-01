@@ -78,6 +78,8 @@ pub struct ServerCtx {
     pub mcast_ifc_addr: String,
     pub mcast_inaddr: std::net::Ipv4Addr,
     pub rq: Request,
+    /// modern: the current request is `HEAD` (answer with headers only).
+    pub head_only: bool,
     /// Client slots; `pid == 0` means free (C keeps a fixed array).
     pub cl: Vec<Client>,
     pub clfree: usize,
@@ -103,6 +105,7 @@ impl ServerCtx {
             mcast_ifc_addr: udpxy_core::cstr::truncate(mifc_addr, 15),
             mcast_inaddr: std::net::Ipv4Addr::UNSPECIFIED,
             rq: Request::default(),
+            head_only: false,
             cl: vec![Client::default(); max],
             clfree: max,
             rcv_tmout: 0,

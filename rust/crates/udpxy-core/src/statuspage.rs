@@ -201,6 +201,14 @@ fn client_entries(info: &ServerInfo<'_>) -> String {
     s
 }
 
+/// The HTML document only (modern mode sends its own HTTP/1.1 head).
+pub fn render_html(info: &ServerInfo<'_>, page: Page) -> String {
+    let full = render(info, page);
+    full.strip_prefix(HTML_PAGE_HEADER)
+        .map(str::to_owned)
+        .unwrap_or(full)
+}
+
 /// `mk_status_page(…, options | MSO_HTTP_HEADER)`.
 pub fn render(info: &ServerInfo<'_>, page: Page) -> String {
     let num_clients = info

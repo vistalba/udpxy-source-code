@@ -9,8 +9,8 @@ use socket2::Socket;
 use std::net::Ipv4Addr;
 use std::os::fd::{AsRawFd, RawFd};
 use std::time::{Duration, Instant};
-use udpxy_core::rparse;
 use udpxy_core::statuspage::{self, Page, ServerInfo};
+use udpxy_core::{compat, http, rparse};
 use udpxy_core::{cstr, ctime, log, mperror, tmlog};
 use udpxy_net::sock;
 
@@ -314,6 +314,11 @@ fn process_requests(
             ReadCmd::Pending => {
                 if !a.timed_out(cfg.opt.ssel_tmout) {
                     asock.push(a);
+                } else if compat::modern() && !a.buf.is_empty() {
+                    send_raw(
+                        a.sock.as_raw_fd(),
+                        &http::error_response(408, "request incomplete", &[], false),
+                    );
                 }
                 continue;
             }
@@ -369,6 +374,9 @@ fn read_command(a: &mut Accepted, ctx: &mut ServerCtx) -> ReadCmd {
         return ReadCmd::Done(1);
     }
     a.buf.extend_from_slice(&chunk[..n]);
+    if compat::modern() {
+        return read_command_modern(a, ctx, n == 0);
+    }
     let parsed = rparse::get_request(&a.buf);
     let complete =
         parsed.is_ok() || n == 0 || a.buf.len() >= rparse::DBUF_SZ || a.buf.contains(&b'\n');
@@ -386,6 +394,147 @@ fn read_command(a: &mut Accepted, ctx: &mut ServerCtx) -> ReadCmd {
             ReadCmd::Done(0)
         }
         Err(rc) => ReadCmd::Done(rc),
+    }
+}
+
+/// Modern request handling: wait for the complete header block (so the
+/// connection is drained before the answer), parse the request line strictly
+/// at the start, and answer every error.
+fn read_command_modern(a: &mut Accepted, ctx: &mut ServerCtx, eof: bool) -> ReadCmd {
+    let fd = a.sock.as_raw_fd();
+    let complete = http::headers_end(&a.buf).is_some() || eof || a.buf.len() >= http::MAX_REQUEST;
+    if !complete {
+        return ReadCmd::Pending;
+    }
+    let mut line = a.buf.clone();
+    if !line.contains(&b'\n') && line.len() < http::MAX_REQUEST {
+        line.push(b'\n'); // request line ended by EOF
+    }
+    let rl = match http::parse_request_line(&line) {
+        Ok(rl) => rl,
+        Err(http::ParseError::TooLong) => {
+            send_raw(
+                fd,
+                &http::error_response(414, "request line too long", &[], false),
+            );
+            return ReadCmd::Done(3);
+        }
+        Err(_) => {
+            send_raw(
+                fd,
+                &http::error_response(400, "malformed request", &[], false),
+            );
+            return ReadCmd::Done(3);
+        }
+    };
+    ctx.head_only = rl.method == http::Method::Head;
+    if let http::Method::Other(m) = &rl.method {
+        tmlog!("Unsupported method [{}]\n", log::sanitize(m));
+        send_raw(
+            fd,
+            &http::error_response(
+                405,
+                "only GET and HEAD are supported",
+                &[("Allow", "GET, HEAD".to_owned())],
+                false,
+            ),
+        );
+        return ReadCmd::Done(3);
+    }
+    ctx.rq = rparse::Request::default();
+    match rparse::parse_param(&rl.path) {
+        Ok(rq) => {
+            ctx.rq = rq;
+            ReadCmd::Done(0)
+        }
+        Err(_) => {
+            send_raw(
+                fd,
+                &http::error_response(414, "path too long", &[], ctx.head_only),
+            );
+            ReadCmd::Done(3)
+        }
+    }
+}
+
+/// Send a complete response (blocking, all bytes); errors are only logged.
+fn send_raw(fd: RawFd, msg: &str) {
+    let _ = sock::set_nblock(fd, false);
+    let mut b = msg.as_bytes();
+    while !b.is_empty() {
+        match send(fd, b) {
+            Ok(0) => break,
+            Ok(n) => b = &b[n..],
+            Err(c) if c == libc::EINTR => continue,
+            Err(c) => {
+                if !no_fault(c) {
+                    mperror!(c, "send_raw: send");
+                }
+                break;
+            }
+        }
+    }
+}
+
+/// Error answer: modern status code with a short body, or the original's
+/// `HTTP/1.1 <legacy_code> <legacy_reason>` head in legacy mode.
+pub fn send_error(
+    cfg: &Config,
+    fd: RawFd,
+    code: u16,
+    detail: &str,
+    legacy: (u16, &str),
+    head_only: bool,
+) {
+    if compat::legacy() {
+        send_http_response(cfg, fd, legacy.0, legacy.1);
+        return;
+    }
+    let extra: Vec<(&str, String)> = if code == 503 {
+        vec![("Retry-After", "5".to_owned())]
+    } else {
+        Vec::new()
+    };
+    send_raw(fd, &http::error_response(code, detail, &extra, head_only));
+}
+
+/// Head of a stream response: modern HTTP/1.1 (`Connection: close`,
+/// `Cache-Control: no-cache`, footer lines from `UDPXY_HTTP200_FTR_*`).
+pub fn stream_head(cfg: &Config) -> String {
+    let ctype = cfg
+        .opt
+        .cnt_type
+        .strip_prefix("Content-Type:")
+        .unwrap_or(&cfg.opt.cnt_type)
+        .trim()
+        .to_owned();
+    let mut s = format!(
+        "HTTP/1.1 200 OK\r\nServer: {}\r\nDate: {}\r\nContent-Type: {ctype}\r\nCache-Control: no-cache\r\n",
+        http::server_header(),
+        ctime::http_date(ctime::now())
+    );
+    if !cfg.opt.h200_ftr.is_empty() {
+        s.push_str(&cfg.opt.h200_ftr);
+        s.push_str("\r\n");
+    }
+    s.push_str("Connection: close\r\n\r\n");
+    s
+}
+
+/// `200 OK` for a stream (legacy: the original's head).
+pub fn send_stream_ok(cfg: &Config, fd: RawFd) -> i32 {
+    if compat::legacy() {
+        return send_http_response(cfg, fd, 200, "OK");
+    }
+    let msg = stream_head(cfg);
+    match send(fd, msg.as_bytes()) {
+        Ok(_) => 0,
+        Err(c) => {
+            if !no_fault(c) {
+                mperror!(c, "send_stream_ok - send");
+            }
+            3
+        }
     }
 }
 
@@ -424,7 +573,7 @@ fn send(fd: RawFd, buf: &[u8]) -> Result<usize, i32> {
     usize::try_from(n).map_err(|_| sys::errno())
 }
 
-fn report_status(s: &Socket, ctx: &ServerCtx, page: Page) -> i32 {
+fn report_status(s: &Socket, ctx: &ServerCtx, page: Page, head_only: bool) -> i32 {
     let clients: Vec<_> = ctx
         .cl
         .iter()
@@ -439,8 +588,25 @@ fn report_status(s: &Socket, ctx: &ServerCtx, page: Page) -> i32 {
         clients: &clients,
         now: &now,
     };
-    let body = statuspage::render(&info, page);
     let fd = s.as_raw_fd();
+    if compat::modern() {
+        let html = statuspage::render_html(&info, page);
+        let mut msg = http::response_head(
+            200,
+            &[
+                ("Content-Type", "text/html; charset=utf-8".to_owned()),
+                ("Content-Length", html.len().to_string()),
+                ("Cache-Control", "no-store".to_owned()),
+            ],
+        );
+        if !head_only {
+            msg.push_str(&html);
+        }
+        send_raw(fd, &msg);
+        let _ = sock::set_nblock(fd, true);
+        return 0;
+    }
+    let body = statuspage::render(&info, page);
     let _ = sock::set_nblock(fd, false);
     let mut rc = 0;
     if let Err(c) = send(fd, body.as_bytes()) {
@@ -461,22 +627,32 @@ fn process_command(
     others: &[RawFd],
 ) -> i32 {
     let fd = s.as_raw_fd();
+    let head = ctx.head_only && compat::modern();
     match ctx.rq.cmd.as_str() {
         "udp" | "rtp" => {
             if ctx.clfree > 0 {
                 udp_relay(cfg, s, ctx, lsock, others)
             } else {
-                send_http_response(cfg, fd, 503, "Client limit reached");
+                send_error(
+                    cfg,
+                    fd,
+                    503,
+                    "client limit reached",
+                    (503, "Client limit reached"),
+                    head,
+                );
                 tmlog!("Client limit [{}] has been reached.\n", ctx.cl.len());
                 0
             }
         }
-        "status" => report_status(s, ctx, Page::Status),
+        "status" => report_status(s, ctx, Page::Status, head),
         // UDPXY_ALLOW_RESTART=0 (opt-in hardening) answers /restart/ like an
         // unknown command, so no client can terminate all streams.
         "restart" if cfg.opt.allow_restart => {
-            let _ = report_status(s, ctx, Page::Restart);
-            stop_all_clients(ctx);
+            let _ = report_status(s, ctx, Page::Restart, head);
+            if !head {
+                stop_all_clients(ctx);
+            }
             0
         }
         _ => {
@@ -484,7 +660,14 @@ fn process_command(
                 "Unrecognized command [{}] - ignoring.\n",
                 log::sanitize(&ctx.rq.cmd)
             );
-            send_http_response(cfg, fd, 400, "Unrecognized request");
+            send_error(
+                cfg,
+                fd,
+                404,
+                "unknown request",
+                (400, "Unrecognized request"),
+                head,
+            );
             0
         }
     }
@@ -499,6 +682,7 @@ fn udp_relay(
     others: &[RawFd],
 ) -> i32 {
     let fd = s.as_raw_fd();
+    let head = ctx.head_only && compat::modern();
     let parsed = match rparse::parse_udprelay(&ctx.rq.param) {
         Ok(r) => r,
         Err(rc) => {
@@ -506,7 +690,14 @@ fn udp_relay(
                 "Error [{rc}] parsing parameters [{}]\n",
                 log::sanitize(&ctx.rq.param)
             );
-            send_http_response(cfg, fd, 400, "Invalid address");
+            send_error(
+                cfg,
+                fd,
+                400,
+                "invalid address",
+                (400, "Invalid address"),
+                head,
+            );
             return rc;
         }
     };
@@ -517,16 +708,46 @@ fn udp_relay(
             Some(a) => a,
             None => {
                 tmlog!("Invalid  address: [{}]\n", log::sanitize(&parsed.src_addr));
-                send_http_response(cfg, fd, 400, "Invalid address");
+                send_error(
+                    cfg,
+                    fd,
+                    400,
+                    "invalid source address",
+                    (400, "Invalid address"),
+                    head,
+                );
                 return 3;
             }
         }
     };
     let Some(group) = cstr::inet_pton(&parsed.mcast_addr) else {
         tmlog!("Invalid address: [{}]\n", log::sanitize(&parsed.mcast_addr));
-        send_http_response(cfg, fd, 400, "Invalid address");
+        send_error(
+            cfg,
+            fd,
+            400,
+            "invalid multicast address",
+            (400, "Invalid address"),
+            head,
+        );
         return 3;
     };
+    if head {
+        // HEAD: the stream exists and is answerable; no subscription, no fork.
+        if !group.is_multicast() {
+            send_error(
+                cfg,
+                fd,
+                400,
+                "not a multicast address",
+                (400, "Invalid address"),
+                true,
+            );
+            return 3;
+        }
+        send_raw(fd, &stream_head(cfg));
+        return 0;
+    }
 
     let pid = match sys::fork() {
         Ok(None) => {
@@ -543,7 +764,14 @@ fn udp_relay(
             // C registers a client with pid -1 here and leaks the slot;
             // answer the request instead (hardening).
             mperror!(e.raw_os_error().unwrap_or(0), "udp_relay: fork");
-            send_http_response(cfg, fd, 500, "Service error");
+            send_error(
+                cfg,
+                fd,
+                500,
+                "cannot start relay",
+                (500, "Service error"),
+                false,
+            );
             return 3;
         }
     };

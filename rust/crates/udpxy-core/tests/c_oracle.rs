@@ -159,18 +159,21 @@ proptest! {
 
     #[test]
     fn get_request_matches_c(mut src in request_bytes(), prefix in prop::bool::ANY) {
+        udpxy_core::compat::set_thread_mode(Some(true)); // C = legacy behaviour
         if prefix { let mut v = b"GET /".to_vec(); v.extend(src); src = v; }
         prop_assert_eq!(rparse::get_request(&src), c_get_request(&src));
     }
 
     #[test]
     fn parse_param_matches_c(s in "[a-z/?=&.:0-9]{0,400}") {
+        udpxy_core::compat::set_thread_mode(Some(true)); // C = legacy behaviour
         let b = s.as_bytes();
         prop_assert_eq!(rparse::parse_param(b), c_parse_param(b));
     }
 
     #[test]
     fn parse_udprelay_matches_c(p in param_text()) {
+        udpxy_core::compat::set_thread_mode(Some(true)); // C = legacy behaviour
         // Without '@' C reads an uninitialized buffer (LIKELY_ISSUES A3); the
         // test zero-initializes it, which is what the Rust port models.
         prop_assert_eq!(rparse::parse_udprelay(&p), c_parse_udprelay(&p));
@@ -178,6 +181,7 @@ proptest! {
 
     #[test]
     fn a2int64_matches_c(s in "[ 0-9.+\\-kKmMgGbBx]{0,24}") {
+        udpxy_core::compat::set_thread_mode(Some(true)); // C = legacy behaviour
         let cs = CString::new(s.clone()).unwrap_or_default();
         let mut v = 0i64;
         // SAFETY: valid C string and out-pointer.
@@ -188,6 +192,7 @@ proptest! {
 
     #[test]
     fn a2time_matches_c(s in "[+\\-]?[0-9]{1,3}(:[0-9]{1,2}){0,3}(\\.[0-9]{1,2})?") {
+        udpxy_core::compat::set_thread_mode(Some(true)); // C = legacy behaviour
         let cs = CString::new(s.clone()).unwrap_or_default();
         let from = 1_700_000_000;
         let mut t: libc::time_t = 0;
@@ -199,6 +204,7 @@ proptest! {
 
     #[test]
     fn rtp_matches_c(mut pkt in prop::collection::vec(any::<u8>(), 12..64), v2 in prop::bool::ANY, pt in prop::sample::select(vec![14u8, 32, 33, 96])) {
+        udpxy_core::compat::set_thread_mode(Some(true)); // C = legacy behaviour
         if v2 { pkt[0] = (pkt[0] & 0x3f) | 0x80; pkt[1] = pt; }
         let log = devnull();
         // SAFETY: pkt is valid for pkt.len() bytes; C only reads it.
@@ -231,6 +237,7 @@ proptest! {
 
     #[test]
     fn stream_type_matches_c(mut pkt in prop::collection::vec(any::<u8>(), 13..300), kind in 0u8..3) {
+        udpxy_core::compat::set_thread_mode(Some(true)); // C = legacy behaviour
         match kind {
             0 => pkt[0] = 0x47,
             1 => { pkt[0] = 0x80; pkt[1] = 33; pkt[12] = 0x47; }
@@ -256,6 +263,7 @@ proptest! {
 
     #[test]
     fn inet_aton_matches_libc(s in "[0-9xXa-f. ]{0,20}") {
+        udpxy_core::compat::set_thread_mode(Some(true)); // C = legacy behaviour
         let cs = CString::new(s.clone()).unwrap_or_default();
         let mut a = libc::in_addr { s_addr: 0 };
         // SAFETY: valid C string and out-pointer.
@@ -266,6 +274,7 @@ proptest! {
 
     #[test]
     fn atoi_strtol_match_libc(s in "[ \\t+\\-0-9a]{0,30}") {
+        udpxy_core::compat::set_thread_mode(Some(true)); // C = legacy behaviour
         let cs = CString::new(s.clone()).unwrap_or_default();
         // SAFETY: valid C string.
         let c = unsafe { libc::atoi(cs.as_ptr()) };

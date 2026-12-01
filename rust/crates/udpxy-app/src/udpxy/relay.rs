@@ -1,7 +1,7 @@
 //! The forked relay process (`udp_relay` child part and `relay_traffic`).
 
 use super::ctx::{ServerCtx, TpsData};
-use super::server::send_http_response;
+use super::server::{send_error, send_stream_ok};
 use super::Config;
 use crate::stream::{self, FdSource, IoVecs, IO_BLK, IO_ERR};
 use crate::sys::{self, SigSet};
@@ -69,7 +69,17 @@ pub fn run_child(
         sock::close_mcast_listener(ms, &m);
     }
     if rc != 0 {
-        send_http_response(cfg, dfd, 500, "Service error");
+        // modern: a 500 after the 200 head would corrupt the stream
+        if udpxy_core::compat::legacy() || !SENT_OK.load(std::sync::atomic::Ordering::Relaxed) {
+            send_error(
+                cfg,
+                dfd,
+                500,
+                "cannot receive the multicast group",
+                (500, "Service error"),
+                false,
+            );
+        }
     }
     let _ = sys::close(dfd);
     ctx.close_pipes();
@@ -163,7 +173,10 @@ fn relay_traffic(
         rc = sync_dsockbuf_len(cfg, msock, dsock);
     }
     if rc == 0 {
-        rc = send_http_response(cfg, dfd, 200, "OK");
+        rc = send_stream_ok(cfg, dfd);
+        if rc == 0 {
+            SENT_OK.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
     }
     if rc == 0 && sock::set_nblock(dfd, allow_pauses).is_err() {
         rc = -1;
@@ -172,7 +185,19 @@ fn relay_traffic(
     // The C buffer is `data[..data_len]`; the extra space holds datagrams that
     // are already queued when the default -R 1 batch is read (see drain()).
     let batching = o.rbuf_msgs == 1;
-    let mut data = vec![0u8; data_len + if batching { BATCH_EXTRA } else { 0 }];
+    // modern: room for a complete datagram of any size (LIKELY_ISSUES B15)
+    let modern = udpxy_core::compat::modern();
+    let data_len = if modern {
+        data_len.max(dstream::MAX_DATAGRAM)
+    } else {
+        data_len
+    };
+    let extra = match (batching, modern) {
+        (false, _) => 0,
+        (true, false) => BATCH_EXTRA,
+        (true, true) => BATCH_EXTRA_MODERN,
+    };
+    let mut data = vec![0u8; data_len + extra];
     let mut tps = o.cl_tpstat.then(TpsData::new);
 
     tmlog!(
@@ -237,8 +262,9 @@ fn relay_traffic(
         if let Some(t) = tps.as_mut() {
             t.update(ctx.cpipe[1], nsent, datagrams);
         }
-        if end {
-            // The original would have ended the relay at that datagram.
+        if end || ds.take_ended() {
+            // The original would have ended the relay at that datagram (or
+            // the receive timed out after buffered data was delivered).
             break;
         }
     }
@@ -249,11 +275,18 @@ fn relay_traffic(
     rc
 }
 
+/// Set once the `200` head was sent to the client (relay child only).
+static SENT_OK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// Default minimum receive buffer of the multicast socket (C: 64 KiB).
 const DEFAULT_RCVBUF: usize = 1024 * 1024;
 
 /// Extra buffer space for opportunistic batching.
 const BATCH_EXTRA: usize = 64 * 1024;
+/// Modern mode: 16 slots of the maximum datagram size (virtual memory; only
+/// the bytes actually received become resident).
+const BATCH_EXTRA_MODERN: usize = 16 * dstream::MAX_DATAGRAM;
+
 /// Max datagrams taken per drain.
 const BATCH_MAX: usize = 64;
 
@@ -320,11 +353,17 @@ impl Batch {
             let (off, _) = self.slots[i];
             let len = self.lens[i];
             if len == 0 {
+                if ds.skips_bad_datagrams() {
+                    continue;
+                }
                 out.end = true;
                 break;
             }
             ds.on_packet(data, off, len);
             if ds.take_drop() {
+                if ds.skips_bad_datagrams() {
+                    continue;
+                }
                 out.end = true;
                 break;
             }

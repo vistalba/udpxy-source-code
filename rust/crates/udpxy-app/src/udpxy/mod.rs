@@ -8,7 +8,7 @@ use crate::getopt::{Getopt, Opt};
 use crate::{eprint_raw, sys};
 use std::ffi::OsString;
 use udpxy_core::opt::{self, UdpxyOpt};
-use udpxy_core::{appinfo, log, mperror, util};
+use udpxy_core::{appinfo, compat, log, mperror, util};
 use udpxy_net::ifaddr;
 
 /// Immutable run configuration shared by the server and its relay children.
@@ -50,10 +50,11 @@ Examples:\n\
         opt::DEFAULT_CLIENT_COUNT,
         opt::MAX_CLIENT_COUNT,
         opt::DEFAULT_CACHE_LEN,
-        o.rbuf_msgs,
+        // modern: the real defaults, not the current values (B6)
+        if compat::modern() { 1 } else { o.rbuf_msgs },
         opt::DHOLD_TIMEOUT,
-        o.nice_incr,
-        o.mcast_refresh,
+        if compat::modern() { 0 } else { o.nice_incr },
+        if compat::modern() { 0 } else { o.mcast_refresh },
         appinfo::COPYRIGHT_NOTICE,
         appinfo::CONTACT,
     ));
@@ -105,7 +106,11 @@ pub fn main(args: &[OsString]) -> i32 {
                 },
                 Opt::Flag('p', Some(a)) => {
                     port = udpxy_core::cstr::atoi(a.as_bytes());
-                    if port <= 0 {
+                    if compat::modern() && !(1..=65535).contains(&port) {
+                        // modern: show the input, reject ports > 65535 (B2)
+                        eprint_raw(&format!("Invalid port number: [{a}]\n"));
+                        rc = 1;
+                    } else if port <= 0 {
                         eprint_raw(&format!("Invalid port number: [{port}]\n"));
                         rc = 1;
                     }
@@ -184,9 +189,15 @@ pub fn main(args: &[OsString]) -> i32 {
                     }
                 }
                 Opt::Flag('M', Some(a)) => {
-                    // Cast to u_short before the range check (LIKELY_ISSUES B1).
-                    o_.mcast_refresh = udpxy_core::cstr::atoi(a.as_bytes()) as u16;
-                    let r = o_.mcast_refresh;
+                    // C casts to u_short before the range check (LIKELY_ISSUES B1);
+                    // modern checks the value as given.
+                    let v = udpxy_core::cstr::atoi(a.as_bytes());
+                    o_.mcast_refresh = v as u16;
+                    let r = if compat::modern() {
+                        v
+                    } else {
+                        i32::from(o_.mcast_refresh)
+                    };
                     if r != 0 && !(30..=64000).contains(&r) {
                         eprint_raw(&format!(
                             "Invalid multicast refresh period [{r}] seconds, min=[30] sec, max=[64000] sec\n"

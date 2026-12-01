@@ -25,6 +25,7 @@ struct Args {
     filter: Option<String>,
     runs: usize,
     overrides: Option<PathBuf>,
+    env: Vec<(String, String)>,
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -34,6 +35,7 @@ fn parse_args() -> Result<Args, String> {
     let mut cases = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../app-cases"));
     let mut filter = None;
     let mut overrides = None;
+    let mut env = Vec::new();
     let mut runs = 2;
     while let Some(a) = it.next() {
         let mut val = || it.next().ok_or_else(|| format!("{a} needs a value"));
@@ -42,6 +44,11 @@ fn parse_args() -> Result<Args, String> {
             "--cases" => cases = PathBuf::from(val()?),
             "--case" => filter = Some(val()?),
             "--overrides" => overrides = Some(PathBuf::from(val()?)),
+            "--env" => {
+                let kv = val()?;
+                let (k, v) = kv.split_once('=').ok_or("--env needs KEY=VALUE")?;
+                env.push((k.to_owned(), v.to_owned()));
+            }
             "--runs" => runs = val()?.parse().map_err(|e| format!("--runs: {e}"))?,
             _ => return Err(usage()),
         }
@@ -55,11 +62,12 @@ fn parse_args() -> Result<Args, String> {
         filter,
         runs: runs.max(1),
         overrides,
+        env,
     })
 }
 
 fn usage() -> String {
-    "usage: parity (record|replay) --bin PATH [--cases DIR] [--case FILTER] [--runs N] [--overrides DIR]".to_owned()
+    "usage: parity (record|replay) --bin PATH [--cases DIR] [--case FILTER] [--runs N] [--overrides DIR] [--env KEY=VAL]".to_owned()
 }
 
 fn main() -> ExitCode {
@@ -143,6 +151,7 @@ fn real_main() -> Result<bool, String> {
         bin: &args.bin,
         workdir: &workdir,
         cases: &cases_dir,
+        extra_env: &args.env,
     };
 
     let mut ok = 0usize;

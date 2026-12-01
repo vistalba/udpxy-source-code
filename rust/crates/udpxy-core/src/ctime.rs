@@ -80,6 +80,33 @@ pub fn zasctime(t: i64) -> String {
     )
 }
 
+/// IMF-fixdate for the HTTP `Date` header, e.g. `Tue, 01 Dec 2026 07:51:59 GMT`.
+pub fn http_date(t: i64) -> String {
+    let Some(tt) = libc::time_t::try_from(t).ok() else {
+        return String::new();
+    };
+    // SAFETY: an all-zero `tm` is valid; gmtime_r only writes into it.
+    let tm = unsafe {
+        let mut tm: libc::tm = std::mem::zeroed();
+        if libc::gmtime_r(&tt, &mut tm).is_null() {
+            return String::new();
+        }
+        tm
+    };
+    let wd = usize::try_from(tm.tm_wday).ok().and_then(|i| WDAY.get(i));
+    let mo = usize::try_from(tm.tm_mon).ok().and_then(|i| MON.get(i));
+    format!(
+        "{}, {:02} {} {} {:02}:{:02}:{:02} GMT",
+        wd.unwrap_or(&"Sun"),
+        tm.tm_mday,
+        mo.unwrap_or(&"Jan"),
+        i64::from(tm.tm_year) + 1900,
+        tm.tm_hour,
+        tm.tm_min,
+        tm.tm_sec
+    )
+}
+
 /// Log timestamp `YYYY-mm-dd HH:MM:SS.uuuuuu TZ` (`mk_tvstamp`).
 pub fn tvstamp(sec: i64, usec: u32) -> String {
     match localtime(sec) {
@@ -203,6 +230,11 @@ mod tests {
         assert_eq!(a2time("abc", base), Err(ERR_NONDIGIT));
         assert_eq!(a2time("1.2:3", base), Err(ERR_HSEC));
         assert_eq!(a2time("1:2:3:4:5", base), Err(ERR_FIELDLEN));
+    }
+
+    #[test]
+    fn http_date_format() {
+        assert_eq!(http_date(0), "Thu, 01 Jan 1970 00:00:00 GMT");
     }
 
     #[test]
