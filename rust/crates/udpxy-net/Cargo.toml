@@ -1,0 +1,10 @@
+[package]
+name = "udpxy-net"
+description = "Socket layer of udpxy: listener, IPv4 multicast/SSM, interface lookup"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,10 @@
+[package]
+name = "udpxy-core"
+description = "Pure logic of udpxy: request parsing, RTP, stream formats, status page, options"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,18 @@
+[package]
+name = "udpxy-app"
+description = "udpxy daemon and udpxrec recorder (single binary, dispatch on argv[0])"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "udpxy"
+path = "src/main.rs"
+
+[dependencies]
+udpxy-core = { path = "../udpxy-core" }
+udpxy-net = { path = "../udpxy-net" }
+
+[lints]
+workspace = true
