@@ -4,7 +4,7 @@
 # app-cases/ from the C binary and replay it against the Rust binary, then run
 # a container smoke test (status page + one multicast stream).
 #
-# Usage (from rust/): docker/docker-parity.sh [rust-image] [c-image]
+# Usage (from rust/): [ARCHES="arm64 arm/v7"] docker/docker-parity.sh [rust-image] [c-image]
 # Extra build flags (e.g. proxies): DOCKER_BUILD_FLAGS="--network host" …
 # Needs: docker, cargo, python3, curl, multicast on lo, root (installs the musl
 # loader to /lib so the C binary runs on the host).
@@ -41,6 +41,15 @@ cd "$HERE"
 cargo build -q --release -p udpxy-parity
 ./target/release/parity record --bin "$C_BIN" --cases "$WORK/cases" | tail -n 1
 ./target/release/parity replay --bin "$RUST_BIN" --cases "$WORK/cases" | grep -v '^ok'
+
+# Optional: replay the ARM builds of the image under QEMU user emulation
+# (needs binfmt handlers, e.g. docker/setup-qemu-action), e.g. ARCHES="arm64 arm/v7".
+for p in ${ARCHES:-}; do
+  out="$WORK/out-$(echo "$p" | tr '/' '_')"
+  docker buildx build -q ${DOCKER_BUILD_FLAGS:-} --platform "linux/$p" -o "type=local,dest=$out" "$HERE" >/dev/null
+  echo "== parity linux/$p (QEMU): replay with Rust"
+  ./target/release/parity replay --bin "$out/usr/local/bin/udpxy" --cases "$WORK/cases" | grep -v '^ok'
+done
 
 echo "== container smoke test"
 docker run -d --name udpxy-rust-smoke --network host \

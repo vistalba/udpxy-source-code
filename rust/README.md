@@ -38,6 +38,9 @@ Keep `-T` in `UDPXY_OPTS`: without it udpxy daemonizes when running as root and 
 container's main process exits (same as the C image). `udpxrec` is available in the
 image as well (`docker run --rm --network host --entrypoint udpxrec udpxy-rust …`).
 
+The builder stage runs on the build host and cross-compiles a static musl binary for
+the target platform (linked with `rust-lld`), so multi-arch builds need no emulation.
+
 Build locally:
 
 ```sh
@@ -93,6 +96,7 @@ cargo build --release
 ./target/release/parity replay --bin target/release/udpxy # Rust port:            106/106
 
 docker/docker-parity.sh                                    # Alpine/musl images + container smoke test
+ARCHES="arm64 arm/v7" docker/docker-parity.sh              # + ARM builds under QEMU (binfmt needed)
 ./target/release/parity bench --bin ../chipmunk/udpxy --bin target/release/udpxy
 ```
 

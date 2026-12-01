@@ -65,7 +65,7 @@ pub fn sizeval_from(val: Option<&str>, deflt: i64) -> i64 {
 pub fn flagval_from(val: Option<&str>, deflt: i64) -> i64 {
     let Some(v) = val else { return deflt };
     let r = cstr::strtol(v.as_bytes());
-    if r.overflow {
+    if r.errno_set {
         return deflt;
     }
     if r.consumed == v.len() {
@@ -114,7 +114,12 @@ mod tests {
         assert_eq!(a2size("xyz"), Err(ERR_BADMULT));
         assert_eq!(a2size("1e5"), Err(ERR_BADMULT));
         assert_eq!(a2size("1"), Ok(1));
-        assert_eq!(a2size(""), Ok(0));
+        let empty = if cfg!(target_env = "musl") {
+            Err(ERR_NUMFMT)
+        } else {
+            Ok(0)
+        };
+        assert_eq!(a2size(""), empty);
         assert_eq!(a2size("-5"), Ok(-5));
         assert_eq!(a2int64("99999999999G"), Err(ERR_OVFLW));
     }
@@ -123,10 +128,13 @@ mod tests {
     fn flags() {
         assert_eq!(flagval_from(None, 7), 7);
         assert_eq!(flagval_from(Some("1"), 0), 1);
-        assert_eq!(flagval_from(Some("YES"), 0), 1);
-        assert_eq!(flagval_from(Some("off"), 1), 0);
+        // On musl strtol sets EINVAL for words, so C returns the default
+        // (LIKELY_ISSUES C6); on glibc the words are recognized.
+        let musl = cfg!(target_env = "musl");
+        assert_eq!(flagval_from(Some("YES"), 0), if musl { 0 } else { 1 });
+        assert_eq!(flagval_from(Some("off"), 1), if musl { 1 } else { 0 });
         assert_eq!(flagval_from(Some("maybe"), 5), 5);
-        assert_eq!(flagval_from(Some(""), 5), 0);
+        assert_eq!(flagval_from(Some(""), 5), if musl { 5 } else { 0 });
         assert_eq!(timeval_from(Some("3"), 5), 3);
         assert_eq!(timeval_from(Some("3s"), 5), 5);
     }

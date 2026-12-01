@@ -21,9 +21,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - uses: docker/setup-qemu-action@v3
       - name: Enable multicast on loopback
         run: sudo ip link set lo multicast on
-      - run: docker/docker-parity.sh
+      - name: Parity amd64 + arm64 + arm/v7 (QEMU) and smoke test
+        run: docker/docker-parity.sh
+        env:
+          ARCHES: "arm64 arm/v7"
 
   build:
     needs: parity

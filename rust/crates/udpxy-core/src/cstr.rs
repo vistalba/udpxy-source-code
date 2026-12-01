@@ -27,12 +27,13 @@ fn errno_ptr() -> *mut libc::c_int {
 }
 
 /// Result of [`strtol`]: the value, the number of bytes consumed (0 if no
-/// conversion was performed) and whether `errno` was set (`ERANGE`).
+/// conversion was performed) and whether `errno` was set (`ERANGE`; musl also
+/// sets `EINVAL` when nothing was converted).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StrtolResult {
     pub value: libc::c_long,
     pub consumed: usize,
-    pub overflow: bool,
+    pub errno_set: bool,
 }
 
 /// C `strtol(s, &end, 10)` of the platform libc.
@@ -53,7 +54,7 @@ pub fn strtol(s: &[u8]) -> StrtolResult {
     StrtolResult {
         value,
         consumed,
-        overflow: err != 0,
+        errno_set: err != 0,
     }
 }
 
@@ -70,7 +71,7 @@ pub fn atoi(s: &[u8]) -> i32 {
 pub fn strtol_whole(s: &str) -> Option<libc::c_long> {
     let b = c_str(s.as_bytes());
     let r = strtol(b);
-    if r.overflow {
+    if r.errno_set {
         return None;
     }
     if r.consumed == b.len() || (r.consumed == 0 && b.is_empty()) {
@@ -182,7 +183,13 @@ mod tests {
     #[test]
     fn strtol_whole_env_pattern() {
         assert_eq!(strtol_whole("5"), Some(5));
-        assert_eq!(strtol_whole(""), Some(0));
+        // musl sets EINVAL when nothing is converted; glibc does not.
+        let empty = if cfg!(target_env = "musl") {
+            None
+        } else {
+            Some(0)
+        };
+        assert_eq!(strtol_whole(""), empty);
         assert_eq!(strtol_whole("5 "), None);
         assert_eq!(strtol_whole(" 5"), Some(5));
         assert_eq!(strtol_whole("abc"), None);
@@ -196,8 +203,13 @@ mod tests {
         assert_eq!(strtod(b" 10 "), Ok(10.0));
         assert_eq!(strtod(b"5."), Ok(5.0));
         assert_eq!(strtod(b".5"), Ok(0.5));
-        assert_eq!(strtod(b"-"), Ok(0.0));
-        assert_eq!(strtod(b""), Ok(0.0));
+        let none = if cfg!(target_env = "musl") {
+            Err(RangeError)
+        } else {
+            Ok(0.0)
+        };
+        assert_eq!(strtod(b"-"), none);
+        assert_eq!(strtod(b""), none);
         assert_eq!(strtod("9".repeat(400).as_bytes()), Err(RangeError));
     }
 
