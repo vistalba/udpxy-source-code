@@ -21,6 +21,8 @@ const EXIT_TIMEOUT: Duration = Duration::from_secs(15);
 pub struct Ctx<'a> {
     pub bin: &'a Path,
     pub workdir: &'a Path,
+    /// Absolute path of the cases directory (`{CASES}` in env values).
+    pub cases: &'a Path,
 }
 
 pub fn run(ctx: &Ctx<'_>, case: &Case) -> Result<String, String> {
@@ -48,7 +50,10 @@ fn command(ctx: &Ctx<'_>, spec: &Spec, port: Option<u16>, out: Option<&Path>) ->
     cmd.env("PATH", "/usr/bin:/bin");
     cmd.env("TZ", "UTC");
     cmd.env("LC_ALL", "C");
-    cmd.envs(&spec.env);
+    let cases = ctx.cases.to_string_lossy();
+    for (k, v) in &spec.env {
+        cmd.env(k, v.replace("{CASES}", &cases));
+    }
     cmd.current_dir(ctx.workdir);
     cmd.stdin(Stdio::null());
     cmd

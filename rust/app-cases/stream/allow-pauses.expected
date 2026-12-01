@@ -1,0 +1,11 @@
+=== 1 open a "GET /udp/239.10.8.3:6803/ HTTP/1.1\r\nHost: x\r\n\r\n"
+HTTP/1.1 200 OK\r
+Server: udpxy 1.0-25.2 (prod) standard [UNAME]\r
+Content-Type:application/octet-stream\r
+\r
+
+=== 2 send 20x rtp -> 239.10.8.3:6803
+=== 3 drain a: len=26320 sha256=464cb95f95cb152d1e7fcd3235a60967879c38c73465b6c3019f7d28b9208fb1 eof=false
+=== server exit: code 0
+--- stdout
+--- stderr

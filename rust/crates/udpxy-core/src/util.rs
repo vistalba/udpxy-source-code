@@ -26,10 +26,10 @@ pub fn a2double(s: &str) -> Result<f64, i32> {
             if p >= MAX_SZLEN {
                 return Err(ERR_OVERRUN);
             }
-            let v = cstr::strtod_decimal(&b[..p]).map_err(|_| ERR_NUMFMT)?;
+            let v = cstr::strtod(&b[..p]).map_err(|_| ERR_NUMFMT)?;
             Ok(v * mult)
         }
-        None => cstr::strtod_decimal(b).map_err(|_| ERR_NUMFMT),
+        None => cstr::strtod(b).map_err(|_| ERR_NUMFMT),
     }
 }
 

@@ -1,0 +1,5 @@
+=== 1 request "get /status/ HTTP/1.1\r\nHost: x\r\n\r\n"
+
+=== server exit: code 0
+--- stdout
+--- stderr

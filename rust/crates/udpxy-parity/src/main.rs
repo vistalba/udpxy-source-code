@@ -76,9 +76,11 @@ fn real_main() -> Result<bool, String> {
     }
     let workdir = std::env::temp_dir().join(format!("udpxy-parity-{}", std::process::id()));
     run::ensure_dir(&workdir)?;
+    let cases_dir = std::fs::canonicalize(&args.cases).map_err(|e| e.to_string())?;
     let ctx = run::Ctx {
         bin: &args.bin,
         workdir: &workdir,
+        cases: &cases_dir,
     };
 
     let mut ok = 0usize;

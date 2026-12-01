@@ -35,6 +35,19 @@ pub fn datagram(kind: &str, idx: u32) -> Result<Vec<u8>, String> {
             v[0] = 0x11;
             v
         }
+        // Jumbo TS datagram: 14 packets (2632 bytes), larger than the MTU limit.
+        "ts14" => {
+            let mut v = ts_block(idx.wrapping_mul(2));
+            v.extend(ts_block(idx.wrapping_mul(2).wrapping_add(1)));
+            v
+        }
+        // RTP + 14 TS packets (2644 bytes).
+        "rtp14" => {
+            let mut v = rtp_header(idx, 0, false);
+            v.extend(ts_block(idx.wrapping_mul(2)));
+            v.extend(ts_block(idx.wrapping_mul(2).wrapping_add(1)));
+            v
+        }
         // Small TS datagram: a single packet.
         "ts1" => ts_block(idx)[..TS_PKT].to_vec(),
         other => return Err(format!("unknown payload kind [{other}]")),

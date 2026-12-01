@@ -8,6 +8,8 @@ struct Rules {
     asctime: Regex,
     srv_pid: Regex,
     client_row: Regex,
+    tput: Regex,
+    logstamp: Regex,
 }
 
 fn rules() -> Result<&'static Rules, String> {
@@ -23,6 +25,10 @@ fn rules() -> Result<&'static Rules, String> {
             srv_pid: re(r"(<tr>\n    <td>)\d+(</td>)")?,
             // status page client row: pid + peer port
             client_row: re(r#"(<tr(?: class="uneven")?><td>)\d+(</td><td>[\d.]+:)\d+(</td>)"#)?,
+            // -S throughput values depend on timing
+            tput: re(r"\d+\.\d\d Kb/sec")?,
+            // tmfprintf prefix: "2026-12-01 09:55:00.123456 UTC\tS(123)\t"
+            logstamp: re(r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{6} [^\t\n]*\t[^\t\n]*\t")?,
         })
     })
     .as_ref()
@@ -32,13 +38,15 @@ fn rules() -> Result<&'static Rules, String> {
 /// Normalize text output. `http_port` is replaced by `[PORT]`, `out` by `[OUT]`.
 pub fn text(s: &str, http_port: Option<u16>, out: Option<&str>) -> Result<String, String> {
     let r = rules()?;
-    let mut s = r.asctime.replace_all(s, "[DATE]").into_owned();
+    let mut s = r.logstamp.replace_all(s, "[STAMP]\t").into_owned();
+    s = r.asctime.replace_all(&s, "[DATE]").into_owned();
     s = r.uname.replace_all(&s, "[UNAME]").into_owned();
     s = r.srv_pid.replace_all(&s, "${1}[PID]${2}").into_owned();
     s = r
         .client_row
         .replace_all(&s, "${1}[PID]${2}[PEERPORT]${3}")
         .into_owned();
+    s = r.tput.replace_all(&s, "[TPUT] Kb/sec").into_owned();
     if let Some(p) = http_port {
         s = s.replace(&format!(":{p}"), ":[PORT]");
     }
