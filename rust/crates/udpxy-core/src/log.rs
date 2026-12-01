@@ -140,6 +140,21 @@ pub fn closelog() {
     enable_syslog(false);
 }
 
+/// Make untrusted text (request data) safe for a line-oriented log: control
+/// characters (CR, LF, ESC, …) are written as `\xNN`, so a client cannot forge
+/// log lines or inject terminal escape sequences (LIKELY_ISSUES A10).
+pub fn sanitize(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        if c.is_control() || c == '\\' {
+            out.push_str(&format!("\\x{:02x}", u32::from(c)));
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
 /// `tmfprintf` to the application log.
 #[macro_export]
 macro_rules! tmlog {
@@ -150,4 +165,15 @@ macro_rules! tmlog {
 #[macro_export]
 macro_rules! mperror {
     ($err:expr, $($arg:tt)*) => { $crate::log::perror($err, format_args!($($arg)*)) };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sanitize_control_chars() {
+        assert_eq!(sanitize("udp/1.2.3.4:5"), "udp/1.2.3.4:5");
+        assert_eq!(sanitize("a\r\nb\x1b[31m"), "a\\x0d\\x0ab\\x1b[31m");
+    }
 }

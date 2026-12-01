@@ -10,7 +10,7 @@ use std::net::Ipv4Addr;
 use std::os::fd::{AsRawFd, RawFd};
 use udpxy_core::rparse;
 use udpxy_core::statuspage::{self, Page, ServerInfo};
-use udpxy_core::{cstr, ctime, mperror, tmlog};
+use udpxy_core::{cstr, ctime, log, mperror, tmlog};
 use udpxy_net::sock;
 
 /// Size of the accepted-socket queue (`LQ_BACKLOG`).
@@ -220,8 +220,9 @@ fn process_requests(
     lsock: &Socket,
 ) {
     let now = ctime::now();
-    let pending = std::mem::take(asock);
-    for a in pending {
+    let mut pending: Vec<Option<Accepted>> = std::mem::take(asock).into_iter().map(Some).collect();
+    for i in 0..pending.len() {
+        let Some(a) = pending[i].take() else { continue };
         let fd = a.sock.as_raw_fd();
         if !ready.contains(&fd) {
             if a.atime + cfg.opt.ssel_tmout < now {
@@ -231,7 +232,19 @@ fn process_requests(
             continue;
         }
         if read_command(&a.sock, ctx) == 0 {
-            let _ = process_command(cfg, &a.sock, ctx, lsock);
+            // Connections of other clients that are still open here; a relay
+            // child closes its copies of them (LIKELY_ISSUES B17, hardened).
+            let others: Vec<RawFd> = asock
+                .iter()
+                .map(|o| o.sock.as_raw_fd())
+                .chain(
+                    pending[i + 1..]
+                        .iter()
+                        .flatten()
+                        .map(|o| o.sock.as_raw_fd()),
+                )
+                .collect();
+            let _ = process_command(cfg, &a.sock, ctx, lsock, &others);
         }
         // served: the socket is closed here (the relay child keeps its copy)
     }
@@ -332,12 +345,18 @@ fn report_status(s: &Socket, ctx: &ServerCtx, page: Page) -> i32 {
     rc
 }
 
-fn process_command(cfg: &Config, s: &Socket, ctx: &mut ServerCtx, lsock: &Socket) -> i32 {
+fn process_command(
+    cfg: &Config,
+    s: &Socket,
+    ctx: &mut ServerCtx,
+    lsock: &Socket,
+    others: &[RawFd],
+) -> i32 {
     let fd = s.as_raw_fd();
     match ctx.rq.cmd.as_str() {
         "udp" | "rtp" => {
             if ctx.clfree > 0 {
-                udp_relay(cfg, s, ctx, lsock)
+                udp_relay(cfg, s, ctx, lsock, others)
             } else {
                 send_http_response(cfg, fd, 503, "Client limit reached");
                 tmlog!("Client limit [{}] has been reached.\n", ctx.cl.len());
@@ -345,14 +364,19 @@ fn process_command(cfg: &Config, s: &Socket, ctx: &mut ServerCtx, lsock: &Socket
             }
         }
         "status" => report_status(s, ctx, Page::Status),
-        "restart" => {
+        // UDPXY_ALLOW_RESTART=0 (opt-in hardening) answers /restart/ like an
+        // unknown command, so no client can terminate all streams.
+        "restart" if cfg.opt.allow_restart => {
             let _ = report_status(s, ctx, Page::Restart);
             terminate_all_clients(ctx);
             wait_children(ctx, false);
             0
         }
         _ => {
-            tmlog!("Unrecognized command [{}] - ignoring.\n", ctx.rq.cmd);
+            tmlog!(
+                "Unrecognized command [{}] - ignoring.\n",
+                log::sanitize(&ctx.rq.cmd)
+            );
             send_http_response(cfg, fd, 400, "Unrecognized request");
             0
         }
@@ -360,12 +384,21 @@ fn process_command(cfg: &Config, s: &Socket, ctx: &mut ServerCtx, lsock: &Socket
 }
 
 /// `udp_relay`: validate the address, fork, and run the relay in the child.
-fn udp_relay(cfg: &Config, s: &Socket, ctx: &mut ServerCtx, lsock: &Socket) -> i32 {
+fn udp_relay(
+    cfg: &Config,
+    s: &Socket,
+    ctx: &mut ServerCtx,
+    lsock: &Socket,
+    others: &[RawFd],
+) -> i32 {
     let fd = s.as_raw_fd();
     let parsed = match rparse::parse_udprelay(&ctx.rq.param) {
         Ok(r) => r,
         Err(rc) => {
-            tmlog!("Error [{rc}] parsing parameters [{}]\n", ctx.rq.param);
+            tmlog!(
+                "Error [{rc}] parsing parameters [{}]\n",
+                log::sanitize(&ctx.rq.param)
+            );
             send_http_response(cfg, fd, 400, "Invalid address");
             return rc;
         }
@@ -376,22 +409,25 @@ fn udp_relay(cfg: &Config, s: &Socket, ctx: &mut ServerCtx, lsock: &Socket) -> i
         match cstr::inet_pton(&parsed.src_addr) {
             Some(a) => a,
             None => {
-                tmlog!("Invalid  address: [{}]\n", parsed.src_addr);
+                tmlog!("Invalid  address: [{}]\n", log::sanitize(&parsed.src_addr));
                 send_http_response(cfg, fd, 400, "Invalid address");
                 return 3;
             }
         }
     };
     let Some(group) = cstr::inet_pton(&parsed.mcast_addr) else {
-        tmlog!("Invalid address: [{}]\n", parsed.mcast_addr);
+        tmlog!("Invalid address: [{}]\n", log::sanitize(&parsed.mcast_addr));
         send_http_response(cfg, fd, 400, "Invalid address");
         return 3;
     };
 
     let pid = match sys::fork() {
         Ok(None) => {
-            // child: never returns. Other accepted sockets stay open in the
-            // child, as in C (LIKELY_ISSUES B17).
+            // child: never returns. Unlike C, it closes its copies of the other
+            // clients' connections (LIKELY_ISSUES B17).
+            for &fd in others {
+                let _ = sys::close(fd);
+            }
             relay::run_child(cfg, s, ctx, lsock.as_raw_fd(), group, parsed.port, src)
         }
         Ok(Some(pid)) => pid,

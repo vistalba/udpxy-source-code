@@ -46,6 +46,8 @@ pub struct UdpxyOpt {
     /// Full header line, e.g. `Content-Type:application/octet-stream`.
     pub cnt_type: String,
     pub tcp_nodelay: bool,
+    /// Hardening (not in C): `UDPXY_ALLOW_RESTART=0` disables `/restart/`.
+    pub allow_restart: bool,
 }
 
 impl UdpxyOpt {
@@ -73,6 +75,7 @@ impl UdpxyOpt {
             h200_ftr: ftr,
             cnt_type: content_type(),
             tcp_nodelay: (get_flagval("UDPXY_TCP_NODELAY", 1) as u16) != 0,
+            allow_restart: get_flagval("UDPXY_ALLOW_RESTART", 1) != 0,
         };
         (o, ftr_ok)
     }

@@ -121,6 +121,11 @@ per datagram batch, like the C code, with no allocation per packet. Image size:
 
 ## Security notes
 
+See [`SECURITY.md`](SECURITY.md) for the hardening (stored-XSS fix on `/status/`, log
+sanitizing, opt-in `UDPXY_ALLOW_RESTART=0`, pinned images, `cargo audit`) and the recommended
+least-privilege run options (`--read-only --tmpfs /run --cap-drop ALL`).
+
+
 * No `unwrap`/`expect`/`panic!` (enforced by workspace lints); all request parsing is
   bounds-checked and fuzzed with property tests.
 * `unsafe` is confined to thin, documented FFI wrappers (see `RULES.md`, rule 5).

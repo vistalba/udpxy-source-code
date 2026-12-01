@@ -6,6 +6,9 @@ on:
   pull_request:
     paths: ["rust/**", "chipmunk/**", ".github/workflows/rust.yml"]
 
+permissions:
+  contents: read
+
 defaults:
   run:
     working-directory: rust
@@ -55,5 +58,16 @@ jobs:
         run: ./target/release/parity replay --bin ../chipmunk/udpxy
       - name: Replay against Rust
         run: ./target/release/parity replay --bin target/release/udpxy
+      - name: Hardening cases (Rust only; intentionally differ from C)
+        run: ./target/release/parity replay --bin target/release/udpxy --cases hardening-cases
       - name: Benchmark C vs Rust
         run: ./target/release/parity bench --bin ../chipmunk/udpxy --bin target/release/udpxy --clients 10 --seconds 5 --rate 5000
+
+  audit:
+    # Known vulnerabilities in dependencies (RustSec advisory database).
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo install cargo-audit --locked
+      - run: cargo audit --deny warnings

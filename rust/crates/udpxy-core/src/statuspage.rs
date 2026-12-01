@@ -144,6 +144,26 @@ const REQUEST_GUIDE: &str = concat!(
     "</table>\n",
 );
 
+/// HTML-escape text from untrusted sources (the request tail is chosen by any
+/// HTTP client). The C original inserts it verbatim, which allows stored XSS
+/// on the status page (LIKELY_ISSUES A9). Ordinary values (IPs, `?a=1`) are
+/// unchanged; `&` becomes `&amp;`, which browsers render identically.
+pub fn html_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            c if c.is_control() => out.push_str(&format!("&#{};", u32::from(c))),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
 /// `tpstat_str`.
 fn tpstat_str(c: &ClientInfo) -> String {
     if c.sender_id != 0 && c.nsec > 0.0 {
@@ -169,11 +189,11 @@ fn client_entries(info: &ServerInfo<'_>) -> String {
             s,
             "{tr}<td>{}</td><td>{}:{}</td><td>{}:{}{}</td><td>{}</td></tr>",
             c.pid,
-            c.src_addr,
+            html_escape(&c.src_addr),
             c.src_port,
-            c.mcast_addr,
+            html_escape(&c.mcast_addr),
             c.mcast_port,
-            c.tail,
+            html_escape(&c.tail),
             tpstat_str(c)
         );
     }
@@ -212,7 +232,11 @@ pub fn render(info: &ServerInfo<'_>, page: Page) -> String {
     let _ = write!(
         s,
         "<tr>\n    <td>{}</td>\n    <td>{}:{}</td>\n    <td>{}</td>\n    <td>{}</td>\n</tr>\n</table>\n",
-        info.pid, info.listen_addr, info.listen_port, info.mcast_ifc_addr, num_clients
+        info.pid,
+        html_escape(info.listen_addr),
+        info.listen_port,
+        html_escape(info.mcast_ifc_addr),
+        num_clients
     );
     match page {
         Page::Status => {
@@ -271,6 +295,20 @@ mod tests {
         assert!(p.starts_with("HTTP/1.0 200 OK\nContent-type: text/html\n\n<html>"));
         assert!(p.contains("<tr class=\"uneven\"><td>42</td><td>127.0.0.1:5555</td><td>239.1.1.1:5000?x</td><td>N/A</td></tr>\n"));
         assert!(p.contains("    <td>1</td>\n"));
+        let evil = vec![Some(ClientInfo {
+            pid: 1,
+            tail: "?<script>alert(1)</script>&x=\"'".into(),
+            ..ClientInfo::default()
+        })];
+        let e = render(
+            &ServerInfo {
+                clients: &evil,
+                ..info.clone()
+            },
+            Page::Status,
+        );
+        assert!(!e.contains("<script>"));
+        assert!(e.contains("?&lt;script&gt;alert(1)&lt;/script&gt;&amp;x=&quot;&#39;"));
         let r = render(&info, Page::Restart);
         assert!(!r.contains("Active clients:"));
         assert!(r.contains("RESTARTING"));

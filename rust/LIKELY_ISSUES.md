@@ -19,6 +19,10 @@ in all recorded cases, `n/a` = code path not compiled in the production build.
 | A5 | `rparse.c` `parse_udprelay` | `optlen -= s_index + 1` on a `size_t` can underflow. | Only with malformed input; no crash observed. | safe |
 | A6 | `util.c` `a2time` | Fields accumulate in `int` without overflow check (`-e 99999999999`). | Signed overflow (UB). | safe: wrapping arithmetic |
 | A8 | `rtp.c` `RTP_hdrlen` | The extension length is read at the fixed offset 14 instead of after the CSRC list (`12 + 4*CC + 2`). With CC > 0 the length comes from CSRC bytes. Header bytes are read through signed `char` on x86 (unsigned on ARM), so lengths with a byte ≥ 0x80 differ per platform. | Wrong payload offset for RTP with CSRCs + extension. | same (incl. per-platform `char` signedness) |
+| A9 | `mkpg.c` `mk_client_entries` | The client-chosen URL tail is inserted into the status page HTML unescaped. | **Stored XSS** on `/status/`. | **fixed** (hardening branch): HTML-escaped, see `SECURITY.md` |
+| A10 | `udpxy.c` logging | Request data is logged verbatim (CR/LF/ESC). | Log forging with `-v`/`-l`. | **fixed** (hardening branch): control characters as `\xNN` |
+| A11 | `udpxy.c` `/restart/` | Unauthenticated `GET` terminates all clients; CSRF-able. | DoS. | opt-in `UDPXY_ALLOW_RESTART=0` (hardening branch) |
+| A12 | `util.c` `make_pidfile` | Pidfile opened without `O_NOFOLLOW`. | Symlink attack as root. | **fixed** (hardening branch) |
 | A7 | `util.c` / `atoi` users | `atoi` on out-of-range values is UB in ISO C (glibc returns `(int)strtol`). | e.g. `-c 99999999999`. | same as glibc (`(int)strtol`) |
 
 ## B. Behaviour quirks (kept 1:1)
@@ -41,7 +45,7 @@ in all recorded cases, `n/a` = code path not compiled in the production build.
 | B14 | relay | A receive timeout (no multicast data for `UDPXY_RCV_TMOUT`, default 5 s) ends the relay; data already buffered in that batch is dropped. | — |
 | B15 | relay | In `/rtp/` mode (and for the first `/udp/` datagram) at most 1500 bytes per datagram are read; larger datagrams are truncated. | — |
 | B16 | relay | `writev` partial writes are not retried (RTP-stripped output on a slow client may lose bytes). | — |
-| B17 | relay child | The forked child keeps copies of all other accepted-but-unprocessed client sockets open. | — |
+| B17 | relay child | The forked child keeps copies of all other accepted-but-unprocessed client sockets open. | **fixed** on the hardening branch (child closes them) |
 | B18 | `udpxrec -e`/`-b` | `verify_channel` subscribes on a separate socket and consumes the first datagram; datagrams that arrive before `record()` subscribes are lost (→ 9 of 10 recorded). | `rec/end-time` |
 | B19 | `udpxrec -e` | The end alarm interrupts `recv`, but `read_buf` retries after `EINTR`; recording therefore stops only at the next 5 s receive timeout and exits with **code 3** (`ERR_INTERNAL`) instead of 0. | `rec/end-time` |
 | B20 | `udpxrec` | Stops *before* exceeding `-M` (`total + chunk >= max` → stop); the last chunk that would reach the limit is discarded. | `rec/max-size-*` |

@@ -64,3 +64,11 @@ Runtime: `libc` and `socket2` only. `nix`, `lexopt`, `trycmd` were not needed: p
 a handful of syscalls wrapped in `udpxy-app/src/sys.rs`, option parsing is libc `getopt`
 (ADR-007), CLI cases are covered by the parity harness. Dev/test: `proptest`, `cc` (C oracle).
 The harness crate `udpxy-parity` (not shipped) uses `regex`, `serde`, `toml`, `sha2`.
+
+## ADR-011: Security hardening without breaking changes
+Status: accepted (2026-12-01), branch `claude/rust-security-hardening`
+On request of the user, security-relevant behaviour of the original is fixed where legitimate
+use is unaffected: HTML escaping on the status page, sanitized logs, socket hygiene in relay
+children, `O_NOFOLLOW` pidfile, opt-in `UDPXY_ALLOW_RESTART=0`, digest-pinned images, dependency
+audit. Behaviour that clients or scripts could depend on stays identical (106/106 parity).
+Details: `SECURITY.md`; deviations: `known-diffs.md`; tests: `hardening-cases/`.

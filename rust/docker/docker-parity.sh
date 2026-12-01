@@ -41,6 +41,8 @@ cd "$HERE"
 cargo build -q --release -p udpxy-parity
 ./target/release/parity record --bin "$C_BIN" --cases "$WORK/cases" | tail -n 1
 ./target/release/parity replay --bin "$RUST_BIN" --cases "$WORK/cases" | grep -v '^ok'
+echo "== hardening cases (Rust only)"
+./target/release/parity replay --bin "$RUST_BIN" --cases "$HERE/hardening-cases" | grep -v '^ok'
 
 # Optional: replay the ARM builds of the image under QEMU user emulation
 # (needs binfmt handlers, e.g. docker/setup-qemu-action), e.g. ARCHES="arm64 arm/v7".

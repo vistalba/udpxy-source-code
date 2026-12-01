@@ -6,7 +6,12 @@
 
 # The builder always runs on the build host and cross-compiles a static musl
 # binary for the target platform (the official rust:alpine image has no arm/v7).
-FROM --platform=$BUILDPLATFORM rust:1.100-alpine3.24 AS builder
+# Base images are pinned by digest (supply-chain hardening); update both the
+# tag and the digest together.
+ARG RUST_IMAGE=rust:1.100-alpine3.24@sha256:18f976945a72e7862f00f6aa3b3c96e4abb0db4316dbb098498b0eb1b936c915
+ARG RUNTIME_IMAGE=alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
+
+FROM --platform=$BUILDPLATFORM ${RUST_IMAGE} AS builder
 ARG TARGETPLATFORM
 RUN apk add --no-cache musl-dev
 RUN case "${TARGETPLATFORM:-linux/amd64}" in \
@@ -29,13 +34,17 @@ RUN t=$(cat /rust-target) \
  && cp "target/$t/release/udpxy" /out/udpxy \
  && ln -s udpxy /out/udpxrec
 
-FROM alpine:3.24
+FROM ${RUNTIME_IMAGE}
 LABEL org.opencontainers.image.title="udpxy-rust" \
       org.opencontainers.image.description="udpxy (UDP multicast to HTTP relay) and udpxrec, ported to Rust" \
       org.opencontainers.image.licenses="GPL-3.0-or-later" \
       org.opencontainers.image.source="https://github.com/vistalba/udpxy-source-code"
 # udpxy and the udpxrec symlink; no RUN here, so cross builds need no emulation.
 COPY --from=builder /out/ /usr/local/bin/
+
+# Runs as root like the original image (needed for ports < 1024, negative -n
+# and the pidfile in /var/run). Recommended least-privilege run options that
+# keep the behaviour: see README ("Hardened run options").
 
 # Identical to the original image: all options come from UDPXY_OPTS.
 # Use -T (foreground); without it udpxy daemonizes as root and the container exits.
