@@ -1,5 +1,13 @@
 # Handoff
 
+## Checkpoint pure (2026-12-01) — branch `claude/rust-pure`, image `:pure`
+- No C, C++ or shell code in the repository; the shipped binary uses pure-Rust crates only
+  (rustix, syscalls, tz-rs). Relays by re-exec, signals via signalfd, `FROM scratch` image
+  (1.05 MB). Only musl inside Rust's `std` remains (see `PURE.md`).
+- Tests: legacy parity 106/106 (recordings from the musl C build), optimized 7/7, hardening 3/3,
+  modern 152/152; `cargo xtask docker-check` and `cargo xtask clients` green against the image.
+- Details: `PURE.md`, ADR-015.
+
 ## Checkpoint modern (2026-12-01) — branch `claude/rust-modern`, image `:modern`
 - Default: HTTP/1.1 (Date, Content-Length, Connection: close, HEAD, 400/404/405/408/414/503),
   likely issues A3, A8, B1–B10, B13–B15, B18–B26, C1, C6 fixed. `UDPXY_COMPAT=legacy` = original.

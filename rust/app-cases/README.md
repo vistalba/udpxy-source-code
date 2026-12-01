@@ -1,7 +1,9 @@
 # Ground-truth cases
 
-Recorded from the C original (`chipmunk/udpxy`). The Rust port is correct when
-`parity replay` passes every case. Never edit an `.expected` file by hand; only
+Recorded from the C original built like the old Alpine image (musl), before the C
+sources were removed (ADR-015; the C tree is in the git history up to commit `a51ed13`).
+They are now golden files: the Rust port is correct when `parity replay` passes every
+case in legacy mode (`--env UDPXY_COMPAT=legacy --overrides optimized-cases`). Never edit an `.expected` file by hand; only
 `parity record` writes them (see `rust/RULES.md`, rule 3).
 
 | Dir | Kind | What is captured |
@@ -31,11 +33,11 @@ log timestamps and pid tags (`[STAMP]`).
 
 ```sh
 cd rust
-make -C ../chipmunk                       # build the oracle
-cargo run -p udpxy-parity -- record --bin ../chipmunk/udpxy            # all cases, 2 runs each
-cargo run -p udpxy-parity -- record --bin ../chipmunk/udpxy --case http/status
-cargo run -p udpxy-parity -- replay --bin ../chipmunk/udpxy            # must be 100 %
-cargo run -p udpxy-parity -- replay --bin target/release/udpxy         # the Rust port
+cargo build --release
+./target/release/parity replay --bin target/release/udpxy --overrides optimized-cases --env UDPXY_COMPAT=legacy
+./target/release/parity replay --bin target/release/udpxy --cases modern-cases
+# new cases are recorded from a reviewed build (never edit .expected by hand):
+./target/release/parity record --bin target/release/udpxy --cases modern-cases --case new/http/xyz
 ```
 
 `record` refuses to write a case whose runs differ. The binary is started with

@@ -62,5 +62,5 @@ root-owned directory, udpxrec writing into a root-owned directory.
   The burst byte streams (sha256) are identical to the C original's output for the same datagrams.
 * Property test (`udpxy-app`, relay tests): batched relay output == one-datagram-per-batch output
   for random datagram sequences, modes and buffer sizes.
-* `docker/docker-parity.sh`: non-root image, `--read-only --cap-drop ALL`, port 81 as uid 10001,
+* `cargo xtask docker-check` (was `docker/docker-parity.sh`): non-root image, `--read-only --cap-drop ALL`, port 81 as uid 10001,
   healthcheck, `docker stop` time.

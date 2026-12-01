@@ -2,7 +2,7 @@ name: docker-rust
 
 on:
   push:
-    paths: ["rust/**", "chipmunk/**", ".github/workflows/docker-rust.yml"]
+    paths: ["rust/**", ".github/workflows/docker-rust.yml"]
   workflow_dispatch:
     inputs:
       push:
@@ -19,8 +19,9 @@ permissions:
 
 jobs:
   parity:
-    # Drop-in proof: C original built like the current udpxy image (Alpine/musl)
-    # vs the udpxy-rust image, all cases + container smoke test.
+    # Drop-in proof: every recorded case (golden files from the C original
+    # built like the old Alpine image) against the binary from the image,
+    # amd64 + arm64 + arm/v7 (QEMU), container smoke tests and real clients.
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -31,14 +32,14 @@ jobs:
       - uses: docker/setup-qemu-action@v3
       - name: Enable multicast on loopback
         run: sudo ip link set lo multicast on
-      - name: Parity amd64 + arm64 + arm/v7 (QEMU) and smoke test
-        run: docker/docker-parity.sh
+      - name: Parity amd64 + arm64 + arm/v7 (QEMU) and smoke tests
+        run: cargo xtask docker-check udpxy-rust:test
         env:
           ARCHES: "arm64 arm/v7"
       - name: Install clients
         run: sudo apt-get update -q && sudo apt-get install -y -q ffmpeg vlc-bin vlc-plugin-base
       - name: Real clients against the image
-        run: docker/client-matrix.sh udpxy-rust:test
+        run: cargo xtask clients udpxy-rust:test
 
   build:
     needs: parity

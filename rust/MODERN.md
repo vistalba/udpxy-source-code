@@ -69,7 +69,7 @@ connection, `/restart/` stays a `GET` (`UDPXY_ALLOW_RESTART=0` disables it), the
   Jellyfin, Plex, iOS AppleCoreMedia, Infuse HEAD+GET, A8/B13/B15 streams, CLI and udpxrec fixes).
 * Legacy: 106/106 + optimized 7/7 + hardening 3/3 with `--env UDPXY_COMPAT=legacy`; C differential
   tests run in legacy mode.
-* `docker/client-matrix.sh`: real H.264/AAC stream (ffmpeg) played via udpxy by ffprobe, ffmpeg
+* `cargo xtask clients` (was `docker/client-matrix.sh`): real H.264/AAC stream (ffmpeg) played via udpxy by ffprobe, ffmpeg
   (Jellyfin and Plex patterns), VLC (TS and RTP), curl with iOS AppleCoreMedia headers, HEAD
   probe, Chrome — all pass against the local build and the Docker image.
 

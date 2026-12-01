@@ -1,5 +1,8 @@
 # Observed C behaviour (from the P1 recordings)
 
+> The C sources referenced here were removed (ADR-015); see the git history up to commit `a51ed13`.
+
+
 Source: `app-cases/**.expected`, recorded from `chipmunk/` at commit `31d4bcf`
 (udpxy 1.0-25.2, glibc, Linux x86_64). Each point names the case(s) that prove it.
 The Rust port must reproduce all of them (ADR-004) unless an entry in

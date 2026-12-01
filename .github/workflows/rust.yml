@@ -2,9 +2,9 @@ name: rust
 
 on:
   push:
-    paths: ["rust/**", "chipmunk/**", ".github/workflows/rust.yml"]
+    paths: ["rust/**", ".github/workflows/rust.yml"]
   pull_request:
-    paths: ["rust/**", "chipmunk/**", ".github/workflows/rust.yml"]
+    paths: ["rust/**", ".github/workflows/rust.yml"]
 
 permissions:
   contents: read
@@ -24,39 +24,58 @@ jobs:
       - name: Enable multicast on loopback
         run: sudo ip link set lo multicast on
       - run: cargo fmt --all --check
-      - run: cargo clippy --workspace --all-targets --features udpxy-core/c-oracle -- -D warnings
-      # Unit, robustness and differential tests (C functions compiled from chipmunk/).
-      - run: cargo test --workspace --features udpxy-core/c-oracle
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      # Unit, property and golden-data tests (musl libc semantics in pure Rust)
+      - run: cargo test --workspace
+      - name: Shipped binary depends on pure-Rust crates only
+        run: |
+          cargo tree -e normal,build -p udpxy-app --prefix none > deps.txt
+          cat deps.txt
+          ! grep -E '^(libc|socket2|cc|nix) ' deps.txt
+
+  msrv:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.85
+      - run: cargo build --workspace --locked
 
   cross:
+    # Static musl binaries for ARM, linked with rust-lld (no C toolchain);
+    # tests run under QEMU user emulation.
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        target: [armv7-unknown-linux-gnueabihf, aarch64-unknown-linux-gnu, armv7-unknown-linux-musleabihf]
+        include:
+          - target: aarch64-unknown-linux-musl
+            qemu: qemu-aarch64
+          - target: armv7-unknown-linux-musleabihf
+            qemu: qemu-arm
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - run: cargo install cross --locked
-      - run: cross build --release --target ${{ matrix.target }} -p udpxy-app
-      - run: cross test --target ${{ matrix.target }} -p udpxy-core -p udpxy-net
+        with:
+          targets: ${{ matrix.target }}
+      - run: sudo apt-get update -q && sudo apt-get install -y -q qemu-user
+      - name: Build and test
+        run: |
+          T=$(echo "${{ matrix.target }}" | tr 'a-z-' 'A-Z_')
+          export "CARGO_TARGET_${T}_LINKER=rust-lld" "CARGO_TARGET_${T}_RUNNER=${{ matrix.qemu }}"
+          cargo build --release --target ${{ matrix.target }} -p udpxy-app
+          cargo test --target ${{ matrix.target }} -p udpxy-core
 
   parity:
-    # Replays every recorded case against the C original (stability of the
-    # recordings) and against the Rust build (the port is correct).
+    # Replays every recorded case (golden files recorded from the C original
+    # built like the old Alpine image) against the Rust build.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - name: Enable multicast on loopback
         run: sudo ip link set lo multicast on
-      - name: Build C original
-        working-directory: chipmunk
-        run: make
       - run: cargo build --release
-      - name: Replay against C
-        run: ./target/release/parity replay --bin ../chipmunk/udpxy
-      - name: Replay against Rust in legacy mode (C behaviour; intended changes in optimized-cases/)
+      - name: Legacy mode (C behaviour; intended changes in optimized-cases/)
         run: ./target/release/parity replay --bin target/release/udpxy --overrides optimized-cases --env UDPXY_COMPAT=legacy
       - name: Optimized and hardening cases (legacy mode)
         run: |
@@ -64,8 +83,8 @@ jobs:
           ./target/release/parity replay --bin target/release/udpxy --cases hardening-cases --env UDPXY_COMPAT=legacy
       - name: Modern cases (default mode)
         run: ./target/release/parity replay --bin target/release/udpxy --cases modern-cases
-      - name: Benchmark C vs Rust
-        run: ./target/release/parity bench --bin ../chipmunk/udpxy --bin target/release/udpxy --clients 10 --seconds 5 --rate 5000
+      - name: Benchmark
+        run: ./target/release/parity bench --bin target/release/udpxy --clients 10 --seconds 5 --rate 5000
 
   clients:
     # Real players/engines against the default (modern) mode: ffprobe/ffmpeg
@@ -80,7 +99,7 @@ jobs:
       - name: Install clients
         run: sudo apt-get update -q && sudo apt-get install -y -q ffmpeg vlc-bin vlc-plugin-base
       - run: cargo build --release -p udpxy-app
-      - run: docker/client-matrix.sh
+      - run: cargo xtask clients
 
   audit:
     # Known vulnerabilities in dependencies (RustSec advisory database).

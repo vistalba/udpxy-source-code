@@ -1,5 +1,8 @@
 # Plan: Komplette Migration udpxy/udpxrec → Rust
 
+> Historical plan. Since ADR-015 (`PURE.md`) the C sources in `chipmunk/` are removed; they remain in the git history.
+
+
 > **Status (2026-12-01): completed.** Results and open decisions: `HANDOFF.md`; usage and Docker: `README.md`.
 
 ## Context

@@ -6,7 +6,8 @@ ADRs are numbered and never renumbered. A superseded decision gets a new ADR.
 Status: accepted (2026-12-01)
 The Rust app is written next to `chipmunk/` instead of a strangler/front-door setup.
 Parity is proven by black-box replay of cases recorded from the C binary (`rust/app-cases/`)
-and differential tests of pure functions against the C sources. `chipmunk/` stays unchanged.
+and differential tests of pure functions against the C sources. `chipmunk/` stays unchanged
+(until ADR-015 removed it after the migration).
 
 ## ADR-002: Process model = fork() per client, like the original
 Status: accepted (2026-12-01)
@@ -37,7 +38,7 @@ Runtime: `nix`, `socket2`, `libc`, `lexopt`. Dev: `proptest`, `cc`, `trycmd`. No
 (binary size on ARMv7, getopt-exact usage/errors written by hand).
 
 ## ADR-007: Use the platform libc `getopt`
-Status: accepted (2026-12-01) — supersedes the "own getopt" idea in the plan
+Status: superseded by ADR-015 (musl `getopt` reimplemented in Rust)
 Argument permutation and error texts differ between glibc (`invalid option -- 'x'`) and musl
 (`unrecognized option: x`). The current Docker image is Alpine/musl. Calling libc `getopt(3)`
 through a small wrapper (`udpxy-app/src/getopt.rs`) makes the Rust build behave exactly like
@@ -54,7 +55,7 @@ re-implemented. The differential tests found that a Rust re-implementation diver
 Status: accepted (2026-12-01)
 Drop-in for `vistalba/udpxy`: Alpine runtime, `/usr/local/bin/udpxy` (static musl binary),
 same `ENTRYPOINT ["sh","-c","/usr/local/bin/udpxy ${UDPXY_OPTS}"]`, plus a `udpxrec` symlink.
-Base images are pinned (`rust:1.100-alpine3.24`, `alpine:3.24`) instead of `alpine:latest`.
+Base images are pinned (`rust:1.100-alpine3.24`; runtime `alpine:3.24`, since ADR-015 `scratch`) instead of `alpine:latest`.
 Platforms: linux/amd64, linux/arm64, linux/arm/v7. Publishing to a registry only on manual
 workflow dispatch.
 
@@ -92,3 +93,21 @@ User decision: clean HTTP/1.1 and the likely issues fixed by default. The origin
 available byte for byte with `UDPXY_COMPAT=legacy` (parity suite runs in that mode). The switch is
 read once per process (`udpxy_core::compat`), tests can force a mode per thread. Real-client
 matrix (ffmpeg/Jellyfin/Plex patterns, VLC, iOS headers, browser) guards player compatibility.
+
+## ADR-015: Pure Rust — no C library calls, relays by re-exec, FROM scratch
+Status: accepted (2026-12-01), branch `claude/rust-pure`
+User decision: everything in Rust, no C/C++/shell code or C libraries. Consequences:
+- System calls through `rustix` (linux_raw backend) and `syscalls` (inline asm); `libc` and
+  `socket2` removed. libc functions whose results the original exposes (`strtol`, `strtod`,
+  `inet_aton`, `inet_pton`, `strerror`, `getopt`, `localtime`) are reimplemented with **musl**
+  semantics (the original image is Alpine) and checked against golden data from musl.
+- No `fork()` in a Rust program without libc support (stale thread id in the C runtime of `std`
+  makes `abort`/`raise` target the parent): each client is served by a new process image,
+  `/proc/self/exe` started as `udpxy-relay` with the connection on fd 0. Gains: ASLR per client,
+  no inherited descriptors, no capabilities. Daemon mode likewise re-executes itself.
+- No signal handlers: the server and udpxrec block their signals and read a `signalfd` in
+  `poll`; relays use the default action of SIGTERM (kernel cleans up), keeping one blocking read
+  per wakeup.
+- C original, C differential tests and shell scripts removed; recorded cases and musl golden data
+  are the oracle; automation is `cargo xtask`. Runtime image `FROM scratch`.
+- Remaining non-Rust code: musl, statically linked by Rust's `std` itself (unavoidable on stable).

@@ -1,56 +1,62 @@
 # udpxy-rust
 
-A Rust port of **udpxy** (UDP-multicast-to-HTTP relay) and **udpxrec** (multicast
-recorder), built as a drop-in replacement for the C original in `../chipmunk/`.
+**udpxy** (UDP-multicast-to-HTTP relay) and **udpxrec** (multicast recorder) in
+pure Rust — a drop-in replacement for the C original (`vistalba/udpxy` image).
 
-* Same command line, same environment variables (`UDPXY_*`), same HTTP endpoints
-  (`/udp/`, `/rtp/`, `/status/`, `/restart/`), same responses byte for byte, same
-  exit codes, same process model (one forked relay per client).
-* Proven by 106 recorded black-box cases replayed against the C build (glibc and
-  musl/Alpine), differential tests against the original C functions, and a container
-  smoke test. See [Verification](#verification).
-* Known bugs and quirks of the original are **kept** on purpose and listed in
-  [`LIKELY_ISSUES.md`](LIKELY_ISSUES.md) for a later, deliberate cleanup.
+* Same command line, same environment variables (`UDPXY_*`), same endpoints
+  (`/udp/`, `/rtp/`, `/status/`, `/restart/`). Default is clean HTTP/1.1 with the
+  likely issues of the original fixed ([`MODERN.md`](MODERN.md));
+  `UDPXY_COMPAT=legacy` reproduces the original byte for byte.
+* No C, C++ or shell code; the shipped binary uses pure-Rust crates only
+  ([`PURE.md`](PURE.md)). Runtime image `FROM scratch`, 1 MB.
+* Proven by 106 cases recorded from the C original (musl/Alpine build), 152 modern
+  cases, musl golden-data tests and a real-client matrix (Plex/Jellyfin ffmpeg
+  patterns, VLC, iOS AppleCoreMedia, browser). See [Verification](#verification).
 
 ## Docker: replacing the C container
 
-The image `udpxy-rust` is built from [`Dockerfile`](Dockerfile) and mirrors the
-current `vistalba/udpxy` image: binary at `/usr/local/bin/udpxy`, the same entrypoint
-`sh -c "/usr/local/bin/udpxy ${UDPXY_OPTS}"`, Alpine base, platforms
-`linux/amd64`, `linux/arm64`, `linux/arm/v7`. Replacing the container means changing
-only the image name:
+Binary at `/usr/local/bin/udpxy`, options from `UDPXY_OPTS` as before, platforms
+`linux/amd64`, `linux/arm64`, `linux/arm/v7`. Only the image name changes:
 
 ```yaml
 services:
   udpxy:
-    image: ghcr.io/vistalba/udpxy-rust:latest   # was: vistalba/udpxy:latest
+    image: ghcr.io/vistalba/udpxy-rust:pure     # was: vistalba/udpxy:latest
     network_mode: host                          # multicast needs the host network
     restart: unless-stopped
     environment:
       UDPXY_OPTS: "-T -p 4022 -c 30 -m eth1"    # unchanged
 ```
 
-```sh
-docker run -d --name udpxy --network host -e UDPXY_OPTS="-T -p 4022 -c 30" udpxy-rust
-```
+Keep `-T`. The image has no shell: udpxy started without arguments splits
+`UDPXY_OPTS` at whitespace (shell quoting or `$VARS` inside it are not
+interpreted). Arguments given to the container (`docker run … image -T -p 4022`)
+take precedence over `UDPXY_OPTS`. `udpxrec` is in the image as well
+(`docker run --rm --network host --entrypoint udpxrec …`).
 
-Keep `-T` in `UDPXY_OPTS`: without it udpxy daemonizes when running as root and the
-container's main process exits (same as the C image). `udpxrec` is available in the
-image as well (`docker run --rm --network host --entrypoint udpxrec udpxy-rust …`).
+Runs as uid 10001 with the permitted file capability `cap_net_bind_service`
+(ports < 1024 work non-root); `--user 0` restores root (needed for a negative
+`-n` or root-owned log/recording paths). Recommended hardening:
+`--read-only --cap-drop ALL --security-opt no-new-privileges` (port ≥ 1024).
+Time zone: `TZ` (e.g. `TZ=CET-1CEST,M3.5.0,M10.5.0/3`) or mount
+`/etc/localtime:ro`; default UTC like the Alpine image.
 
-The builder stage runs on the build host and cross-compiles a static musl binary for
-the target platform (linked with `rust-lld`), so multi-arch builds need no emulation.
+Switching over: `docker pull` the new image, `docker stop udpxy && docker rename
+udpxy udpxy-c-backup`, start the new container with the same `UDPXY_OPTS` and
+network, check `/status/` and a channel. Rollback: remove the new container,
+rename the backup back and start it.
 
-Build locally:
+Build:
 
 ```sh
 docker build -t udpxy-rust rust/
 docker buildx build --platform linux/amd64,linux/arm64,linux/arm/v7 -t udpxy-rust rust/
 ```
 
-The GitHub workflow `docker-rust` builds all three platforms on every push and pushes
-`ghcr.io/<owner>/udpxy-rust:{latest,<sha>}` only when started manually with
-*push = true*.
+The builder cross-compiles static musl binaries with `rust-lld` on the build host
+(no emulation, no C toolchain). The workflow `docker-rust` builds all platforms on
+every push and pushes `ghcr.io/<owner>/udpxy-rust:{<tag>,<sha>}` when started
+manually with *push = true*.
 
 ## Building and running without Docker
 
@@ -61,82 +67,55 @@ ln -s udpxy target/release/udpxrec    # the recorder is the same binary
 target/release/udpxy -T -p 4022 -m eth1
 ```
 
-Cross builds (static musl for routers, ARM boards):
-
-```sh
-cross build --release --target armv7-unknown-linux-musleabihf -p udpxy-app
-cross build --release --target aarch64-unknown-linux-gnu -p udpxy-app
-```
+Static ARM builds: `rustup target add armv7-unknown-linux-musleabihf`, then
+`CARGO_TARGET_ARMV7_UNKNOWN_LINUX_MUSLEABIHF_LINKER=rust-lld cargo build --release
+--target armv7-unknown-linux-musleabihf -p udpxy-app` (same for
+`aarch64-unknown-linux-musl`).
 
 ## Layout
 
 | Path | Content |
 |---|---|
-| `crates/udpxy-core` | Platform-independent logic: request parsing, RTP, stream detection and batching, options, status page, logging |
-| `crates/udpxy-net` | Sockets: listener, multicast/SSM membership, interface lookup |
-| `crates/udpxy-app` | The `udpxy` binary: server loop, relay process, udpxrec, POSIX wrappers |
+| `crates/udpxy-core` | Platform-independent logic: request parsing, HTTP, RTP, stream detection, options, status page, logging, musl-compatible number/address parsing, time |
+| `crates/udpxy-net` | Sockets: listener, multicast/SSM membership, interface lookup, `recvmmsg` |
+| `crates/udpxy-app` | The `udpxy` binary: server loop, relay process, udpxrec, healthcheck, process control |
 | `crates/udpxy-parity` | Test harness (not shipped): record/replay of black-box cases, benchmark |
-| `app-cases/` | 106 recorded ground-truth cases ([README](app-cases/README.md)) |
-| `docker/` | C oracle image and the Docker parity script |
+| `crates/xtask` | Automation (not shipped): `cargo xtask setcap / docker-check / clients` |
+| `app-cases/`, `optimized-cases/`, `hardening-cases/`, `modern-cases/` | Recorded cases ([README](app-cases/README.md)) |
+| `PURE.md`, `MODERN.md`, `OPTIMIZATION.md`, `SECURITY.md` | What each stage changed and why |
 | `MIGRATION_PLAN.md`, `DECISIONS.md`, `MAP.md`, `RULES.md`, `GLOSSARY.md`, `HANDOFF.md` | Migration documentation |
-| `LIKELY_ISSUES.md` | Bugs and quirks of the original, kept for compatibility |
-| `research/c-behaviour.md` | Behaviour of the original as observed in the recordings |
+| `LIKELY_ISSUES.md`, `known-diffs.md` | Quirks of the original and their status |
 
 ## Verification
 
 ```sh
 cd rust
 cargo fmt --all --check
-cargo clippy --workspace --all-targets --features udpxy-core/c-oracle -- -D warnings
-cargo test --workspace --features udpxy-core/c-oracle     # unit, robustness, C differential tests
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace                     # unit, property and musl golden-data tests
 
-make -C ../chipmunk                                        # the C oracle
 cargo build --release
-./target/release/parity replay --bin ../chipmunk/udpxy    # recordings are stable: 106/106
-./target/release/parity replay --bin target/release/udpxy # Rust port:            106/106
-
-docker/docker-parity.sh                                    # Alpine/musl images + container smoke test
-ARCHES="arm64 arm/v7" docker/docker-parity.sh              # + ARM builds under QEMU (binfmt needed)
-./target/release/parity bench --bin ../chipmunk/udpxy --bin target/release/udpxy
+./target/release/parity replay --bin target/release/udpxy --overrides optimized-cases --env UDPXY_COMPAT=legacy  # 106/106
+./target/release/parity replay --bin target/release/udpxy --cases modern-cases                                  # 152/152
+cargo xtask clients                        # real players against the local build
+cargo xtask docker-check                   # image: all cases + smoke tests
+ARCHES="arm64 arm/v7" cargo xtask docker-check   # + ARM under QEMU (binfmt needed)
+./target/release/parity bench --bin target/release/udpxy --clients 10 --rate 20000
 ```
 
 Multicast on `lo` is required for the relay cases (`sudo ip link set lo multicast on`
-where `lo` lacks the flag).
+where `lo` lacks the flag). Behind a proxy pass build flags with
+`DOCKER_BUILD_FLAGS="--network host --build-arg HTTPS_PROXY=…"`.
 
-Results (2026-12-01, x86_64, 10 clients × 52.6 Mbit/s for 10 s):
-
-| Build | Delivered | Loss | CPU (server + relays) | RSS (all processes) |
-|---|---|---|---|---|
-| C, glibc | 65.8 MB per client | 0 | 1.36–1.75 s | 14.6 MB |
-| Rust, glibc | 65.8 MB per client | 0 | 1.70–2.21 s | 12.3–13.1 MB |
-| C, musl (current image) | 65.8 MB per client | 0 | 2.40 s | 6.5 MB |
-| Rust, musl (udpxy-rust image) | 65.8 MB per client | 0 | 2.45 s | 4.9 MB |
-
-GitHub Actions runner (10 clients × 52.6 Mbit/s, 5 s): C 1.42 s CPU, Rust 1.43 s CPU, no loss,
-RSS 14.1 MB vs 12.8 MB.
-
-The relay hot path performs exactly one `read` and one `write` (or `writev` for RTP)
-per datagram batch, like the C code, with no allocation per packet. Image size:
-13.8 MB (C image: 13.1 MB).
-
-## Branch `claude/rust-optimized` / image `:optimized`
-
-Non-root image (uid 10001) with healthcheck, immediate `docker stop`, no data loss under bursts
-thanks to batching — identical bytes for every client. Details and measurements:
-[`OPTIMIZATION.md`](OPTIMIZATION.md). Use `--user 0` if you need a negative `-n` or write logs /
-recordings into root-owned directories.
-
-## Branch `claude/rust-modern` / image `:modern`
-
-Clean HTTP/1.1 and the likely issues of the original fixed — default since this branch; set
-`UDPXY_COMPAT=legacy` to get the exact original behaviour back. Tested with Plex, Jellyfin, VLC
-(desktop and iOS) and iOS header profiles. Details: [`MODERN.md`](MODERN.md).
+Performance: per wakeup one blocking `read`, one `recvmmsg` for the datagrams already
+queued and one `writev` — no allocation per packet. 10 clients × 210 Mbit/s: no loss
+(the C original loses ~13 %). Details: [`OPTIMIZATION.md`](OPTIMIZATION.md).
 
 ## Environment variables
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `UDPXY_OPTS` | — | Docker image only: the command-line options |
+| `UDPXY_OPTS` | — | The command-line options when udpxy is started without arguments (Docker) |
 | `UDPXY_COMPAT` | modern | `legacy` = exact behaviour of the C original |
 | `UDPXY_ALLOW_RESTART` | `1` | `0` disables `/restart/` |
 | `UDPXY_CONTENT_TYPE` | `application/octet-stream` | Content type of stream responses (e.g. `video/mp2t`) |
@@ -152,7 +131,7 @@ Clean HTTP/1.1 and the likely issues of the original fixed — default since thi
 | `UDPXY_ALLOW_PAUSES` / `UDPXY_PAUSE_MSEC` | `0` / `1000` | Tolerate clients that pause reading |
 | `UDPXY_SREAD_TMOUT` / `UDPXY_SWRITE_TMOUT` | `1` | Parsed for compatibility, unused (as in the original) |
 
-Flag variables accept `1/0`, `yes/no`, `on/off`, `true/false` (legacy mode on musl: numbers only).
+Flag variables accept `1/0`, `yes/no`, `on/off`, `true/false` (legacy mode: numbers only, like the Alpine original).
 
 ## Security notes
 
@@ -163,11 +142,12 @@ least-privilege run options (`--read-only --tmpfs /run --cap-drop ALL`).
 
 * No `unwrap`/`expect`/`panic!` (enforced by workspace lints); all request parsing is
   bounds-checked and fuzzed with property tests.
-* `unsafe` is confined to thin, documented FFI wrappers (see `RULES.md`, rule 5).
+* No C library calls; `unsafe` is confined to raw system calls and descriptor
+  ownership, each block documented (see `RULES.md`, rule 5).
 * Memory-safety bugs of the C original (uninitialised buffers, over-reads) cannot occur;
   where they influenced behaviour, the safe interpretation is documented in
   `LIKELY_ISSUES.md` (section A).
 
 ## License
 
-GPL-3.0-or-later, like the original (see `../chipmunk/gpl.txt`).
+GPL-3.0-or-later, like the original (see `../LICENSE`).
