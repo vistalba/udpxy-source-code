@@ -40,9 +40,10 @@ cp -r "$HERE/app-cases" "$WORK/cases"
 cd "$HERE"
 cargo build -q --release -p udpxy-parity
 ./target/release/parity record --bin "$C_BIN" --cases "$WORK/cases" | tail -n 1
-./target/release/parity replay --bin "$RUST_BIN" --cases "$WORK/cases" | grep -v '^ok'
-echo "== hardening cases (Rust only)"
+./target/release/parity replay --bin "$RUST_BIN" --cases "$WORK/cases" --overrides "$HERE/optimized-cases" | grep -v '^ok'
+echo "== hardening and optimized cases (Rust only)"
 ./target/release/parity replay --bin "$RUST_BIN" --cases "$HERE/hardening-cases" | grep -v '^ok'
+./target/release/parity replay --bin "$RUST_BIN" --cases "$HERE/optimized-cases" | grep -v '^ok'
 
 # Optional: replay the ARM builds of the image under QEMU user emulation
 # (needs binfmt handlers, e.g. docker/setup-qemu-action), e.g. ARCHES="arm64 arm/v7".
@@ -50,14 +51,18 @@ for p in ${ARCHES:-}; do
   out="$WORK/out-$(echo "$p" | tr '/' '_')"
   docker buildx build -q ${DOCKER_BUILD_FLAGS:-} --platform "linux/$p" -o "type=local,dest=$out" "$HERE" >/dev/null
   echo "== parity linux/$p (QEMU): replay with Rust"
-  ./target/release/parity replay --bin "$out/usr/local/bin/udpxy" --cases "$WORK/cases" | grep -v '^ok'
+  ./target/release/parity replay --bin "$out/usr/local/bin/udpxy" --cases "$WORK/cases" --overrides "$HERE/optimized-cases" | grep -v '^ok'
 done
 
 echo "== container smoke test"
+# least privilege: non-root image user, read-only root fs, no capabilities
 docker run -d --name udpxy-rust-smoke --network host \
+  --read-only --cap-drop ALL --security-opt no-new-privileges \
   -e UDPXY_OPTS="-T -a 127.0.0.1 -p 4399 -m 127.0.0.1 -c 5" "$RUST_IMG" >/dev/null
 sleep 1
 curl -sf http://127.0.0.1:4399/status/ | grep -q "udpxy status"
+docker exec udpxy-rust-smoke udpxy-healthcheck
+[ "$(docker exec udpxy-rust-smoke id -u)" = 10001 ]
 ( curl -s --max-time 3 http://127.0.0.1:4399/udp/239.10.250.1:7250/ > "$WORK/stream.ts" || true ) &
 sleep 0.5
 python3 - <<'PY'
@@ -72,4 +77,14 @@ PY
 wait
 size=$(wc -c < "$WORK/stream.ts")
 [ "$size" -eq 131600 ] || { echo "stream size $size != 131600"; exit 1; }
-echo "smoke test ok: status page + 100 datagrams relayed ($size bytes)"
+echo "smoke test ok: status page + 100 datagrams relayed ($size bytes), uid 10001, healthcheck"
+
+echo "== privileged port as non-root (file capability)"
+docker rm -f udpxy-rust-smoke >/dev/null
+docker run -d --name udpxy-rust-smoke --network host \
+  -e UDPXY_OPTS="-T -a 127.0.0.1 -p 81 -m 127.0.0.1" "$RUST_IMG" >/dev/null
+sleep 1
+curl -sf http://127.0.0.1:81/status/ | grep -q "udpxy status"
+start=$(date +%s%N); docker stop udpxy-rust-smoke >/dev/null; ms=$(( ($(date +%s%N) - start) / 1000000 ))
+[ "$ms" -lt 5000 ] || { echo "docker stop took $ms ms"; exit 1; }
+echo "port 81 ok as uid 10001; docker stop in $ms ms"

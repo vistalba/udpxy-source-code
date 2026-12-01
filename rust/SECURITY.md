@@ -29,6 +29,9 @@ request. Verified by the 106 parity cases (glibc and musl/Docker, amd64/arm64/ar
 
 ## Hardened run options (no behaviour change)
 
+> With the `:optimized` image (non-root, see `OPTIMIZATION.md`) `--tmpfs /run` is no longer
+> needed: no pidfile is written as non-root, and ports < 1024 work through a file capability.
+
 The image keeps running as root like the original (ports < 1024, negative `-n`, pidfile in
 `/var/run`). It needs no Linux capabilities for the usual setup (port ≥ 1024, `-n` ≥ 0), so it can
 be locked down:

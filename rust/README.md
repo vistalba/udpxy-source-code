@@ -119,6 +119,13 @@ The relay hot path performs exactly one `read` and one `write` (or `writev` for 
 per datagram batch, like the C code, with no allocation per packet. Image size:
 13.8 MB (C image: 13.1 MB).
 
+## Branch `claude/rust-optimized` / image `:optimized`
+
+Non-root image (uid 10001) with healthcheck, immediate `docker stop`, no data loss under bursts
+thanks to batching — identical bytes for every client. Details and measurements:
+[`OPTIMIZATION.md`](OPTIMIZATION.md). Use `--user 0` if you need a negative `-n` or write logs /
+recordings into root-owned directories.
+
 ## Security notes
 
 See [`SECURITY.md`](SECURITY.md) for the hardening (stored-XSS fix on `/status/`, log

@@ -1,5 +1,16 @@
 # Handoff
 
+## Checkpoint optimized (2026-12-01) — branch `claude/rust-optimized`, image `:optimized`
+- Stability: immediate stop/restart with reaping, complete writes, monotonic clocks, split
+  requests, fork-failure answer, healthcheck, `exec` entrypoint (docker stop ~60 ms).
+- Performance: opportunistic `recvmmsg` batching (identical bytes), 1 MiB receive buffer;
+  0 % loss at 10 × 210 Mbit/s where C loses 12.7 %.
+- Least privilege: uid 10001, `cap_net_bind_service=p`, all capabilities dropped after bind,
+  `NO_NEW_PRIVS`; works with `--read-only --cap-drop ALL`.
+- Tests: 106/106 with `--overrides optimized-cases` (one intended change), optimized 7/7,
+  hardening 3/3, batching property test; Docker parity amd64/arm64/armv7.
+- Details: `OPTIMIZATION.md`, ADR-012/013.
+
 ## Checkpoint P7 — migration complete (2026-12-01)
 - **udpxy and udpxrec are fully ported** (`crates/udpxy-{core,net,app}`).
 - **Parity:** 106 recorded cases (43 CLI, 26 HTTP, 28 stream, 9 udpxrec):

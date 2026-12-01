@@ -2,6 +2,7 @@
 //! `udpxy` runs the relay daemon, `udpxrec` the recorder.
 
 mod getopt;
+mod healthcheck;
 mod stream;
 mod sys;
 mod udpxrec;
@@ -26,6 +27,7 @@ fn main() {
     let rc = match app.as_str() {
         "udpxy" => udpxy::main(&args),
         "udpxrec" => udpxrec::main(&args),
+        "udpxy-healthcheck" => healthcheck::main(&args),
         _ => {
             eprint_raw(&format!("Unsupported udpxy module [{app}]\n"));
             1

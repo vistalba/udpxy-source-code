@@ -461,3 +461,82 @@ pub fn unlink_pidfile(path: &str) {
         mperror!(e.raw_os_error().unwrap_or(0), "unlink [{path}]");
     }
 }
+
+// ---- Linux capabilities (least privilege) --------------------------------
+
+const LINUX_CAPABILITY_VERSION_3: u32 = 0x2008_0522;
+/// `CAP_NET_BIND_SERVICE`.
+pub const CAP_NET_BIND_SERVICE: u32 = 10;
+/// `CAP_SYS_NICE`.
+pub const CAP_SYS_NICE: u32 = 23;
+
+#[repr(C)]
+struct CapHeader {
+    version: u32,
+    pid: libc::c_int,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct CapData {
+    effective: u32,
+    permitted: u32,
+    inheritable: u32,
+}
+
+fn capget() -> Option<[CapData; 2]> {
+    let mut h = CapHeader {
+        version: LINUX_CAPABILITY_VERSION_3,
+        pid: 0,
+    };
+    let mut d = [CapData::default(); 2];
+    // SAFETY: header and a two-element data array as required by version 3.
+    let rc = unsafe { libc::syscall(libc::SYS_capget, &mut h as *mut CapHeader, d.as_mut_ptr()) };
+    (rc == 0).then_some(d)
+}
+
+fn capset(d: &[CapData; 2]) -> bool {
+    let mut h = CapHeader {
+        version: LINUX_CAPABILITY_VERSION_3,
+        pid: 0,
+    };
+    // SAFETY: header and a two-element data array as required by version 3.
+    let rc = unsafe { libc::syscall(libc::SYS_capset, &mut h as *mut CapHeader, d.as_ptr()) };
+    rc == 0
+}
+
+/// Make `cap` effective if it is permitted (e.g. granted as file capability
+/// `cap_net_bind_service=p` to the non-root image user). No-op otherwise.
+pub fn raise_cap(cap: u32) {
+    let (idx, bit) = ((cap / 32) as usize, 1u32 << (cap % 32));
+    if let Some(mut d) = capget() {
+        if d[idx].permitted & bit != 0 && d[idx].effective & bit == 0 {
+            d[idx].effective |= bit;
+            let _ = capset(&d);
+        }
+    }
+}
+
+/// Drop every capability except `keep` (effective, permitted and inheritable)
+/// and set `PR_SET_NO_NEW_PRIVS`. Called once the listening socket exists:
+/// nothing later needs privileges, except `CAP_SYS_NICE` for a negative `-n`.
+pub fn drop_caps(keep: &[u32]) {
+    if let Some(mut d) = capget() {
+        for (i, slot) in d.iter_mut().enumerate() {
+            let mask = keep
+                .iter()
+                .filter(|&&c| (c / 32) as usize == i)
+                .fold(0u32, |m, &c| m | (1 << (c % 32)));
+            slot.effective &= mask;
+            slot.permitted &= mask;
+            slot.inheritable = 0;
+        }
+        if !capset(&d) {
+            mperror!(errno(), "drop_caps: capset");
+        }
+    }
+    // SAFETY: prctl with constant integer arguments.
+    unsafe {
+        libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0);
+    }
+}

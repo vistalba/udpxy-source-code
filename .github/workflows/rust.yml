@@ -56,8 +56,10 @@ jobs:
       - run: cargo build --release
       - name: Replay against C
         run: ./target/release/parity replay --bin ../chipmunk/udpxy
-      - name: Replay against Rust
-        run: ./target/release/parity replay --bin target/release/udpxy
+      - name: Replay against Rust (intended changes in optimized-cases/)
+        run: ./target/release/parity replay --bin target/release/udpxy --overrides optimized-cases
+      - name: Optimized cases (Rust only)
+        run: ./target/release/parity replay --bin target/release/udpxy --cases optimized-cases
       - name: Hardening cases (Rust only; intentionally differ from C)
         run: ./target/release/parity replay --bin target/release/udpxy --cases hardening-cases
       - name: Benchmark C vs Rust

@@ -72,3 +72,16 @@ use is unaffected: HTML escaping on the status page, sanitized logs, socket hygi
 children, `O_NOFOLLOW` pidfile, opt-in `UDPXY_ALLOW_RESTART=0`, digest-pinned images, dependency
 audit. Behaviour that clients or scripts could depend on stays identical (106/106 parity).
 Details: `SECURITY.md`; deviations: `known-diffs.md`; tests: `hardening-cases/`.
+
+## ADR-012: Non-root image with a permitted file capability
+Status: accepted (2026-12-01), branch `claude/rust-optimized`
+User choice: non-root by default. The binary gets `cap_net_bind_service=p` (permitted only, no
+effective bit, so `execve` never fails with `--cap-drop ALL`); udpxy raises it just for a bind to a
+port < 1024 and then drops all capabilities (+ `NO_NEW_PRIVS`). `--user 0` restores root behaviour.
+Authentication is not part of udpxy (user: Basic Auth in the reverse proxy).
+
+## ADR-013: Client-invisible stability and performance changes
+Status: accepted (2026-12-01), branch `claude/rust-optimized`
+Kept: fork-per-client model (user choice), all request formats and response bytes. Changed: fast
+stop/reap, complete writes, monotonic clocks, split requests, opportunistic `recvmmsg` batching for
+`-R 1`, 1 MiB receive buffer, healthcheck, `exec` entrypoint. Evidence: `OPTIMIZATION.md`.

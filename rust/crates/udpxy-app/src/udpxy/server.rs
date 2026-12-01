@@ -62,6 +62,10 @@ pub fn srv_loop(cfg: &Config, ipaddr: &str, port: u16, mcast_addr: &str) -> i32 
     ctx.snd_tmout = udpxy_core::opt::RLY_SOCK_TIMEOUT as u16;
     ctx.mcast_inaddr = mcast_inaddr;
 
+    if port < 1024 {
+        // Non-root image user: use the file capability only for this bind.
+        sys::raise_cap(sys::CAP_NET_BIND_SERVICE);
+    }
     let lsock = match sock::setup_listener(ipaddr, port, o.lq_backlog) {
         Ok(s) => s,
         Err(rc) => {
@@ -69,6 +73,12 @@ pub fn srv_loop(cfg: &Config, ipaddr: &str, port: u16, mcast_addr: &str) -> i32 
             return rc;
         }
     };
+    // Least privilege from here on (hardening; no effect for unprivileged users).
+    sys::drop_caps(if o.nice_incr < 0 {
+        &[sys::CAP_SYS_NICE]
+    } else {
+        &[]
+    });
 
     let bset = SigSet::of(&[libc::SIGINT, libc::SIGQUIT, libc::SIGCHLD, libc::SIGTERM]);
     let oset = match sys::sigprocmask(libc::SIG_BLOCK, &bset) {

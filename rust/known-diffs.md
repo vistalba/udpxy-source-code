@@ -9,3 +9,7 @@ Each entry needs user approval and a reason. Approved by the user's request "fix
 | – (logs only) | request data logged verbatim | control characters as `\xNN` | log injection (A10) | ADR-011 |
 | – (not observable via HTTP) | relay child keeps other clients' sockets | closed in the child | B17 | ADR-011 |
 | – (not observable) | pidfile follows symlinks | `O_NOFOLLOW` | A12 | ADR-011 |
+| `optimized-cases/http/restart-with-client` | relay ends ~5 s after `/restart/`; status still lists it | connection closed at once; status shows 0 clients | B12, stability | ADR-013 |
+| `optimized-cases/http/split-request` | request split over two segments gets no answer | answered | robustness | ADR-013 |
+| – (timing only) | one `read`+`write` per datagram | queued datagrams batched; identical bytes | performance | ADR-013 |
+| – (container) | runs as root, shell is PID 1 | uid 10001 + file capability, `exec` | least privilege | ADR-012 |

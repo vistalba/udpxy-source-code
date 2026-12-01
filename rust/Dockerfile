@@ -13,7 +13,7 @@ ARG RUNTIME_IMAGE=alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599
 
 FROM --platform=$BUILDPLATFORM ${RUST_IMAGE} AS builder
 ARG TARGETPLATFORM
-RUN apk add --no-cache musl-dev
+RUN apk add --no-cache musl-dev libcap-setcap
 RUN case "${TARGETPLATFORM:-linux/amd64}" in \
       linux/amd64)  t=x86_64-unknown-linux-musl ;; \
       linux/arm64)  t=aarch64-unknown-linux-musl ;; \
@@ -32,7 +32,9 @@ RUN t=$(cat /rust-target) \
       cargo build --release --locked -p udpxy-app --target "$t" \
  && mkdir -p /out \
  && cp "target/$t/release/udpxy" /out/udpxy \
- && ln -s udpxy /out/udpxrec
+ && ln -s udpxy /out/udpxrec \
+ && ln -s udpxy /out/udpxy-healthcheck \
+ && setcap cap_net_bind_service=p /out/udpxy
 
 FROM ${RUNTIME_IMAGE}
 LABEL org.opencontainers.image.title="udpxy-rust" \
@@ -42,10 +44,16 @@ LABEL org.opencontainers.image.title="udpxy-rust" \
 # udpxy and the udpxrec symlink; no RUN here, so cross builds need no emulation.
 COPY --from=builder /out/ /usr/local/bin/
 
-# Runs as root like the original image (needed for ports < 1024, negative -n
-# and the pidfile in /var/run). Recommended least-privilege run options that
-# keep the behaviour: see README ("Hardened run options").
+# Non-root by default. The binary carries cap_net_bind_service as a *permitted*
+# file capability: udpxy raises it only to bind a port < 1024 and drops all
+# capabilities right after. Use `--user 0` for the exact root behaviour of the
+# original image (needed for a negative -n).
+USER 10001:10001
 
-# Identical to the original image: all options come from UDPXY_OPTS.
-# Use -T (foreground); without it udpxy daemonizes as root and the container exits.
-ENTRYPOINT [ "sh", "-c", "/usr/local/bin/udpxy ${UDPXY_OPTS}" ]
+# Health: GET /status/ on the address/port from UDPXY_OPTS.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
+  CMD ["/usr/local/bin/udpxy-healthcheck"]
+
+# All options come from UDPXY_OPTS, as in the original image. `exec` makes
+# udpxy PID 1, so `docker stop` (SIGTERM) reaches it directly.
+ENTRYPOINT [ "sh", "-c", "exec /usr/local/bin/udpxy ${UDPXY_OPTS}" ]

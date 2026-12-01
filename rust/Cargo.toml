@@ -21,7 +21,7 @@ allow_attributes = "deny"
 undocumented_unsafe_blocks = "deny"
 
 [profile.release]
-opt-level = "s"
+opt-level = 3
 lto = true
 codegen-units = 1
 panic = "abort"

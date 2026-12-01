@@ -67,3 +67,16 @@ in all recorded cases, `n/a` = code path not compiled in the production build.
 | C4 | `-r`/`-w` file I/O (`UDPXY_FILEIO`) is not compiled in the production build and therefore not ported (`dpkt.c` file/UDS readers). |
 | C5 | glibc and musl `getopt` differ (argument permutation, error texts). The original Docker image is Alpine/musl; the Rust port calls the platform `getopt`, so it matches the C build on the same libc. |
 | C6 | On **musl** (the Alpine image) `strtol`/`strtod` set `EINVAL` when nothing is converted. The original therefore ignores word values of flag variables (`UDPXY_ALLOW_PAUSES=yes`, `UDPXY_TCP_NODELAY=off`, … → default) and empty values; only numbers work (`=1`/`=0`). `-B ""`/`-M ""` are rejected on musl but mean 0 on glibc. The Rust port reproduces this per libc. **Use numeric values in `UDPXY_*` variables.** |
+
+
+## Status on branch `claude/rust-optimized`
+| ID | Status |
+|---|---|
+| B12 | fixed: relays stop immediately on SIGQUIT; restart/shutdown reap them (2 s grace, then SIGKILL) |
+| B16 | fixed: partial `writev` continued in blocking mode |
+| B17 | fixed (since `:security`) |
+| B19 | improved: udpxrec `-e` ends immediately (exit code 3 kept) |
+| B25 | fixed: pause detection resets after a successful write |
+| B27 | fixed: monotonic millisecond clock for `-H` |
+| C2 | improved: `exec` in the entrypoint (udpxy is PID 1); `-T` still required |
+| new | split requests answered; fork() failure answered with 500 |

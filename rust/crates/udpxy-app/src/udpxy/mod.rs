@@ -18,7 +18,7 @@ pub struct Config {
     pub app_info: String,
 }
 
-const OPTMASK: &str = "TvSa:l:p:m:c:B:n:R:H:M:";
+pub(crate) const OPTMASK: &str = "TvSa:l:p:m:c:B:n:R:H:M:";
 
 fn usage(app: &str, cfg: &Config) {
     let o = &cfg.opt;
