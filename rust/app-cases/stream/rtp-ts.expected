@@ -1,0 +1,12 @@
+=== 1 open a "GET /rtp/239.10.1.9:6109/ HTTP/1.1\r\nHost: x\r\n\r\n"
+HTTP/1.1 200 OK\r
+Server: udpxy 1.0-25.2 (prod) standard [UNAME]\r
+Content-Type:application/octet-stream\r
+\r
+
+=== 2 send 50x ts -> 239.10.1.9:6109
+=== 3 drain a: len=0 sha256=e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 eof=true
+=== 4 close a
+=== server exit: code 0
+--- stdout
+--- stderr

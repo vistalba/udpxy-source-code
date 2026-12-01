@@ -1,0 +1,4 @@
+note = "-B below 4K... actually min"
+kind = "cli"
+app = "udpxy"
+args = ["-T", "-p", "4022", "-B", "1"]

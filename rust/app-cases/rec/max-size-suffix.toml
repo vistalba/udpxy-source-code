@@ -1,0 +1,16 @@
+note = "-M with Kb suffix"
+kind = "rec"
+app = "udpxrec"
+args = ["-T", "-m", "127.0.0.1", "-c", "239.10.6.5:6605", "-M", "10Kb", "{OUT}"]
+
+[[steps]]
+op = "sleep"
+ms = 400
+
+[[steps]]
+op = "send"
+group = "239.10.6.5"
+port = 6605
+payload = "ts"
+count = 20
+interval_ms = 5

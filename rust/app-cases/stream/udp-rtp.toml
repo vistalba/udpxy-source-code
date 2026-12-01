@@ -1,0 +1,24 @@
+note = "RTP detected and stripped via /udp/"
+kind = "server"
+app = "udpxy"
+args = ["-T", "-a", "127.0.0.1", "-p", "{PORT}", "-m", "127.0.0.1"]
+
+[[steps]]
+op = "open"
+id = "a"
+raw = "GET /udp/239.10.1.3:6103/ HTTP/1.1\r\nHost: x\r\n\r\n"
+
+[[steps]]
+op = "send"
+group = "239.10.1.3"
+port = 6103
+payload = "rtp"
+count = 50
+
+[[steps]]
+op = "drain"
+id = "a"
+
+[[steps]]
+op = "close"
+id = "a"

@@ -1,0 +1,4 @@
+exit: code 1
+--- stdout
+--- stderr
+Invalid rcache size: [0]

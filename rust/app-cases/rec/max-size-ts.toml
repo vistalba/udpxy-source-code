@@ -1,0 +1,16 @@
+note = "stop before reaching -M"
+kind = "rec"
+app = "udpxrec"
+args = ["-T", "-m", "127.0.0.1", "-c", "239.10.6.1:6601", "-M", "13160", "{OUT}"]
+
+[[steps]]
+op = "sleep"
+ms = 400
+
+[[steps]]
+op = "send"
+group = "239.10.6.1"
+port = 6601
+payload = "ts"
+count = 20
+interval_ms = 5

@@ -1,0 +1,4 @@
+note = "-v then unknown option"
+kind = "cli"
+app = "udpxy"
+args = ["-v", "-q"]

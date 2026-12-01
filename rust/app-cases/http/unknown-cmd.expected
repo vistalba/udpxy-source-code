@@ -1,0 +1,9 @@
+=== 1 request "GET /foo/ HTTP/1.1\r\nHost: x\r\n\r\n"
+HTTP/1.1 400 Unrecognized request\r
+Server: udpxy 1.0-25.2 (prod) standard [UNAME]\r
+Content-Type:application/octet-stream\r
+\r
+
+=== server exit: code 0
+--- stdout
+--- stderr

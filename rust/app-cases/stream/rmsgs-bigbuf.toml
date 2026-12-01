@@ -1,0 +1,24 @@
+note = "-B 64Kb -R 5"
+kind = "server"
+app = "udpxy"
+args = ["-T", "-a", "127.0.0.1", "-p", "{PORT}", "-m", "127.0.0.1", "-B", "64Kb", "-R", "5"]
+
+[[steps]]
+op = "open"
+id = "a"
+raw = "GET /udp/239.10.4.1:6401/ HTTP/1.1\r\nHost: x\r\n\r\n"
+
+[[steps]]
+op = "send"
+group = "239.10.4.1"
+port = 6401
+payload = "ts"
+count = 40
+
+[[steps]]
+op = "drain"
+id = "a"
+
+[[steps]]
+op = "close"
+id = "a"

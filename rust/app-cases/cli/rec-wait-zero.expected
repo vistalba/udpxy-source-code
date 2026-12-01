@@ -1,0 +1,4 @@
+exit: code 1
+--- stdout
+--- stderr
+Invalid wait-update value [0] (must be a number > 0)

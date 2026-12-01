@@ -1,0 +1,16 @@
+note = "-s source"
+kind = "rec"
+app = "udpxrec"
+args = ["-T", "-m", "127.0.0.1", "-s", "127.0.0.1", "-c", "239.10.6.4:6604", "-M", "6580", "{OUT}"]
+
+[[steps]]
+op = "sleep"
+ms = 400
+
+[[steps]]
+op = "send"
+group = "239.10.6.4"
+port = 6604
+payload = "ts"
+count = 10
+interval_ms = 5

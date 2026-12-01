@@ -33,3 +33,17 @@ jobs:
       - run: cargo install cross --locked
       - run: cross build --release --target armv7-unknown-linux-gnueabihf
       - run: cross test --target armv7-unknown-linux-gnueabihf
+
+  parity-oracle:
+    # Replays all recorded cases against the C original: proves the recordings
+    # are stable on a different host before the Rust port is measured against them.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Enable multicast on loopback
+        run: sudo ip link set lo multicast on
+      - name: Build C original
+        working-directory: chipmunk
+        run: make
+      - run: cargo run --release -p udpxy-parity -- replay --bin ../chipmunk/udpxy

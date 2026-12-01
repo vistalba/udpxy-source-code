@@ -1,0 +1,25 @@
+note = "UDPXY_CONTENT_TYPE in 200 header"
+kind = "server"
+app = "udpxy"
+args = ["-T", "-a", "127.0.0.1", "-p", "{PORT}", "-m", "127.0.0.1"]
+env = { UDPXY_CONTENT_TYPE = "video/mp2t" }
+
+[[steps]]
+op = "open"
+id = "a"
+raw = "GET /udp/239.10.5.2:6502/ HTTP/1.1\r\nHost: x\r\n\r\n"
+
+[[steps]]
+op = "send"
+group = "239.10.5.2"
+port = 6502
+payload = "ts"
+count = 5
+
+[[steps]]
+op = "drain"
+id = "a"
+
+[[steps]]
+op = "close"
+id = "a"

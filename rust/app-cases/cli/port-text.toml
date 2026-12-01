@@ -1,0 +1,4 @@
+note = "atoi(port) = 0"
+kind = "cli"
+app = "udpxy"
+args = ["-T", "-p", "abc"]

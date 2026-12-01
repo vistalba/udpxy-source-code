@@ -1,0 +1,8 @@
+note = "-M 70000 wraps through u_short to 4464 and is accepted"
+kind = "server"
+app = "udpxy"
+args = ["-T", "-a", "127.0.0.1", "-p", "{PORT}", "-m", "127.0.0.1", "-M", "70000"]
+
+[[steps]]
+op = "request"
+raw = "GET /status/ HTTP/1.1\r\nHost: x\r\n\r\n"

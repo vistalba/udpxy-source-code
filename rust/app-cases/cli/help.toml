@@ -1,0 +1,4 @@
+note = "-h is not an option -> error"
+kind = "cli"
+app = "udpxy"
+args = ["-h"]

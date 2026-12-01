@@ -1,0 +1,159 @@
+//! `parity` – record ground truth from the C udpxy and replay it against any build.
+//!
+//! ```text
+//! parity record --bin ../chipmunk/udpxy [--cases app-cases] [--case FILTER] [--runs 2]
+//! parity replay --bin target/release/udpxy [--cases app-cases] [--case FILTER]
+//! ```
+//!
+//! `record` runs every case `--runs` times and refuses to write an `.expected`
+//! file when the runs differ (noise must be normalized or the case fixed first).
+//! `replay` compares a build's transcript with the `.expected` files.
+
+mod case;
+mod normalize;
+mod payload;
+mod run;
+
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+struct Args {
+    cmd: String,
+    bin: PathBuf,
+    cases: PathBuf,
+    filter: Option<String>,
+    runs: usize,
+}
+
+fn parse_args() -> Result<Args, String> {
+    let mut it = std::env::args().skip(1);
+    let cmd = it.next().ok_or_else(usage)?;
+    let mut bin = None;
+    let mut cases = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../app-cases"));
+    let mut filter = None;
+    let mut runs = 2;
+    while let Some(a) = it.next() {
+        let mut val = || it.next().ok_or_else(|| format!("{a} needs a value"));
+        match a.as_str() {
+            "--bin" => bin = Some(PathBuf::from(val()?)),
+            "--cases" => cases = PathBuf::from(val()?),
+            "--case" => filter = Some(val()?),
+            "--runs" => runs = val()?.parse().map_err(|e| format!("--runs: {e}"))?,
+            _ => return Err(usage()),
+        }
+    }
+    let bin = bin.ok_or_else(usage)?;
+    let bin = std::fs::canonicalize(&bin).map_err(|e| format!("{}: {e}", bin.display()))?;
+    Ok(Args {
+        cmd,
+        bin,
+        cases,
+        filter,
+        runs: runs.max(1),
+    })
+}
+
+fn usage() -> String {
+    "usage: parity (record|replay) --bin PATH [--cases DIR] [--case FILTER] [--runs N]".to_owned()
+}
+
+fn main() -> ExitCode {
+    match real_main() {
+        Ok(true) => ExitCode::SUCCESS,
+        Ok(false) => ExitCode::FAILURE,
+        Err(e) => {
+            eprintln!("parity: {e}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+fn real_main() -> Result<bool, String> {
+    let args = parse_args()?;
+    let cases = case::load_all(&args.cases, args.filter.as_deref())?;
+    if cases.is_empty() {
+        return Err("no cases found".to_owned());
+    }
+    let workdir = std::env::temp_dir().join(format!("udpxy-parity-{}", std::process::id()));
+    run::ensure_dir(&workdir)?;
+    let ctx = run::Ctx {
+        bin: &args.bin,
+        workdir: &workdir,
+    };
+
+    let mut ok = 0usize;
+    let mut failed = Vec::new();
+    for c in &cases {
+        let result = match args.cmd.as_str() {
+            "record" => record(&ctx, c, args.runs),
+            "replay" => replay(&ctx, c),
+            _ => return Err(usage()),
+        };
+        match result {
+            Ok(()) => {
+                ok += 1;
+                println!("ok    {}", c.name);
+            }
+            Err(e) => {
+                println!("FAIL  {}\n{}", c.name, indent(&e));
+                failed.push(c.name.clone());
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(&workdir);
+    println!("\n{ok}/{} cases passed", cases.len());
+    if !failed.is_empty() {
+        println!("failed: {}", failed.join(", "));
+    }
+    Ok(failed.is_empty())
+}
+
+fn record(ctx: &run::Ctx<'_>, c: &case::Case, runs: usize) -> Result<(), String> {
+    let first = run::run(ctx, c)?;
+    for i in 2..=runs {
+        let again = run::run(ctx, c)?;
+        if again != first {
+            return Err(format!(
+                "run 1 and run {i} differ (noise):\n{}",
+                diff(&first, &again)
+            ));
+        }
+    }
+    std::fs::write(c.expected_path(), first).map_err(|e| e.to_string())
+}
+
+fn replay(ctx: &run::Ctx<'_>, c: &case::Case) -> Result<(), String> {
+    let path = c.expected_path();
+    let expected = std::fs::read_to_string(&path)
+        .map_err(|e| format!("{}: {e} (record first)", path.display()))?;
+    let actual = run::run(ctx, c)?;
+    if actual == expected {
+        Ok(())
+    } else {
+        Err(format!("{}\n{}", c.spec.note, diff(&expected, &actual)))
+    }
+}
+
+/// Minimal line diff: shows the first differing lines with context.
+fn diff(expected: &str, actual: &str) -> String {
+    let e: Vec<&str> = expected.lines().collect();
+    let a: Vec<&str> = actual.lines().collect();
+    let first = e
+        .iter()
+        .zip(a.iter())
+        .position(|(x, y)| x != y)
+        .unwrap_or(e.len().min(a.len()));
+    let mut out = String::new();
+    let from = first.saturating_sub(2);
+    for (i, l) in e.iter().enumerate().skip(from).take(8) {
+        out.push_str(&format!("- {:4} {l}\n", i + 1));
+    }
+    for (i, l) in a.iter().enumerate().skip(from).take(8) {
+        out.push_str(&format!("+ {:4} {l}\n", i + 1));
+    }
+    out
+}
+
+fn indent(s: &str) -> String {
+    s.lines().map(|l| format!("      {l}\n")).collect()
+}

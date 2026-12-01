@@ -1,0 +1,16 @@
+note = "-e +0.03: stop after 3 s"
+kind = "rec"
+app = "udpxrec"
+args = ["-T", "-m", "127.0.0.1", "-c", "239.10.6.9:6609", "-e", "+0.03", "{OUT}"]
+
+[[steps]]
+op = "sleep"
+ms = 400
+
+[[steps]]
+op = "send"
+group = "239.10.6.9"
+port = 6609
+payload = "ts"
+count = 10
+interval_ms = 5

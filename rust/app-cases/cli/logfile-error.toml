@@ -1,0 +1,4 @@
+note = "-l in missing dir"
+kind = "cli"
+app = "udpxy"
+args = ["-T", "-p", "4022", "-l", "/nonexistent/dir/udpxy.log"]

@@ -1,0 +1,5 @@
+=== 1 request "GARBAGE\r\n\r\n"
+
+=== server exit: code 0
+--- stdout
+--- stderr
