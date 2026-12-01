@@ -17,7 +17,7 @@ udpxy-core = { path = "../udpxy-core" }
 udpxy-net = { path = "../udpxy-net" }
 
 [dev-dependencies]
-proptest = "1"
+proptest = { version = "1", default-features = false, features = ["std"] }
 
 [lints]
 workspace = true

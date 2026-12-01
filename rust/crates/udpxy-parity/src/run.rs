@@ -3,7 +3,6 @@
 use crate::case::{Case, Kind, Spec, Step};
 use crate::{normalize, payload};
 use sha2::{Digest, Sha256};
-use socket2::{Domain, Protocol, Socket, Type};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::io::{ErrorKind, Read, Write};
@@ -321,16 +320,11 @@ fn send_mcast(
     interval_ms: u64,
 ) -> Result<(), String> {
     let g: Ipv4Addr = group.parse().map_err(|e| format!("group {group}: {e}"))?;
-    let s =
-        Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP)).map_err(|e| e.to_string())?;
-    s.set_multicast_if_v4(&LOCALHOST)
-        .map_err(|e| e.to_string())?;
-    s.set_multicast_loop_v4(true).map_err(|e| e.to_string())?;
-    s.set_multicast_ttl_v4(1).map_err(|e| e.to_string())?;
-    let dst = SocketAddrV4::new(g, port).into();
+    let s = crate::mcast_sender(LOCALHOST)?;
+    let dst = SocketAddrV4::new(g, port);
     for i in 0..count {
         let d = payload::datagram(kind, i)?;
-        s.send_to(&d, &dst).map_err(|e| e.to_string())?;
+        s.send_to(&d, dst).map_err(|e| e.to_string())?;
         if interval_ms > 0 {
             std::thread::sleep(Duration::from_millis(interval_ms));
         }
@@ -339,12 +333,7 @@ fn send_mcast(
 }
 
 fn terminate(child: &Child) {
-    if let Ok(pid) = libc::pid_t::try_from(child.id()) {
-        // SAFETY: kill(2) on a pid we spawned and have not yet reaped; no memory is touched.
-        unsafe {
-            libc::kill(pid, libc::SIGTERM);
-        }
-    }
+    crate::sigterm(child.id());
 }
 
 /// Spawn with stdout/stderr redirected to files in the workdir. Files instead of

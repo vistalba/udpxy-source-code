@@ -3,7 +3,6 @@
 //! delivered bytes, loss and the CPU time / RSS of the server and its relays.
 
 use crate::payload;
-use socket2::{Domain, Protocol, SockAddr, Socket, Type};
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, SocketAddrV4, TcpListener, TcpStream};
 use std::os::unix::process::CommandExt;
@@ -66,14 +65,10 @@ fn process_tree(server: u32) -> Vec<u32> {
     pids
 }
 
+/// `USER_HZ`: the unit of the CPU times in `/proc/<pid>/stat`, fixed at 100
+/// by the Linux ABI on every architecture (`sysconf(_SC_CLK_TCK)`).
 fn ticks_per_sec() -> f64 {
-    // SAFETY: sysconf has no memory effects.
-    let t = unsafe { libc::sysconf(libc::_SC_CLK_TCK) };
-    if t > 0 {
-        t as f64
-    } else {
-        100.0
-    }
+    100.0
 }
 
 pub fn run(bin: &Path, o: &BenchOpt) -> Result<BenchResult, String> {
@@ -156,11 +151,8 @@ pub fn run(bin: &Path, o: &BenchOpt) -> Result<BenchResult, String> {
     std::thread::sleep(Duration::from_millis(500));
 
     // Sender: `rate` datagrams per second in 10 ms slices.
-    let tx =
-        Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP)).map_err(|e| e.to_string())?;
-    tx.set_multicast_if_v4(&Ipv4Addr::LOCALHOST)
-        .map_err(|e| e.to_string())?;
-    let dst = SockAddr::from(SocketAddrV4::new(group, gport));
+    let tx = crate::mcast_sender(Ipv4Addr::LOCALHOST)?;
+    let dst = SocketAddrV4::new(group, gport);
     let per_slice = (o.rate / 100).max(1);
     let slices = o.seconds * 100;
     let pkt = payload::datagram("ts", 0)?;
@@ -172,7 +164,7 @@ pub fn run(bin: &Path, o: &BenchOpt) -> Result<BenchResult, String> {
     let mut sent = 0u64;
     for i in 0..slices {
         for _ in 0..per_slice {
-            if tx.send_to(&pkt, &dst).is_ok() {
+            if tx.send_to(&pkt, dst).is_ok() {
                 sent += pkt.len() as u64;
             }
         }
@@ -189,10 +181,7 @@ pub fn run(bin: &Path, o: &BenchOpt) -> Result<BenchResult, String> {
         .sum();
     std::thread::sleep(Duration::from_millis(300));
     stop.store(true, Ordering::SeqCst);
-    // SAFETY: SIGTERM to the server we spawned.
-    unsafe {
-        libc::kill(server_pid as libc::pid_t, libc::SIGTERM);
-    }
+    crate::sigterm(server_pid);
     let totals: Vec<u64> = readers.into_iter().map(|h| h.join().unwrap_or(0)).collect();
     let _ = child.wait();
     Ok(BenchResult {

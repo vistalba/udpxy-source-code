@@ -12,11 +12,10 @@ name = "parity"
 path = "src/main.rs"
 
 [dependencies]
-libc = "0.2"
 regex = "1"
+rustix = { workspace = true }
 serde = { version = "1", features = ["derive"] }
 sha2 = "0.10"
-socket2 = "0.6"
 toml = "0.8"
 
 [lints]

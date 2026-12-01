@@ -1,5 +1,1 @@
-# C build output (oracle for rust/ parity tests)
-chipmunk/*.o
-chipmunk/udpxy
-chipmunk/udpxrec
-chipmunk/udpxy.dep
+rust/target

@@ -13,7 +13,7 @@ use super::ctx::TpsData;
 use super::server::{send_error, send_stream_ok};
 use super::Config;
 use crate::stream::{self, FdSource, IO_BLK, IO_ERR};
-use crate::sys::{self, SIGINT, SIGQUIT, SIGTERM};
+use crate::sys;
 use rustix::fd::{AsFd, BorrowedFd, FromRawFd, OwnedFd};
 use std::ffi::OsString;
 use std::net::Ipv4Addr;
@@ -180,10 +180,9 @@ pub fn main(args: &[OsString]) -> i32 {
     });
     log::reset_pidstr(Some("c"));
     log::openlog("udpxy");
-    if let Err(e) = sys::init_signals(&[SIGTERM, SIGQUIT, SIGINT]) {
-        mperror!(sys::errno_of(&e), "relay: signalfd");
-        return 3;
-    }
+    // No signal handling: SIGTERM/SIGQUIT/SIGINT (default action) end the
+    // relay at once; the kernel closes both sockets and drops the multicast
+    // membership. The blocking read stays a single system call per wakeup.
     // SAFETY: the server set up descriptor 0 as this client's connection (and 1
     // as the statistics pipe with -S); nothing else in this process uses the
     // standard input/output streams, so taking ownership is exclusive.
@@ -571,6 +570,8 @@ mod tests {
         for d in dgrams {
             let _ = rustix::io::write(&w, d);
         }
+        // the reference reader stops at the empty queue (EAGAIN = timeout)
+        let _ = sock::set_nblock(&r, true);
         (r, w)
     }
 

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/udpxy-core", "crates/udpxy-net", "crates/udpxy-app", "crates/udpxy-parity"]
+members = ["crates/udpxy-core", "crates/udpxy-net", "crates/udpxy-app", "crates/udpxy-parity", "crates/xtask"]
 
 [workspace.package]
 version = "1.0.25"

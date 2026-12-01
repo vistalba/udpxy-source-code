@@ -11,7 +11,7 @@ rustix = { workspace = true }
 tz-rs = { version = "0.7", default-features = false, features = ["std"] }
 
 [dev-dependencies]
-proptest = "1"
+proptest = { version = "1", default-features = false, features = ["std"] }
 
 
 [lints]

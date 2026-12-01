@@ -37,6 +37,20 @@ impl<'a> FdSource<'a> {
 
 impl PacketSource for FdSource<'_> {
     fn read(&mut self, buf: &mut [u8]) -> ReadOutcome {
+        if self.deadline.is_none() && sys::signal_fd().is_none() {
+            // Relay process: no signals to watch (SIGTERM ends it), so read
+            // directly; the socket's SO_RCVTIMEO is the timeout. One system
+            // call per wakeup on the hot path.
+            loop {
+                match rustix::io::read(self.fd, &mut *buf) {
+                    Ok(0) => return ReadOutcome::Eof,
+                    Ok(n) => return ReadOutcome::Data(n),
+                    Err(Errno::INTR) => continue,
+                    Err(Errno::AGAIN) => return ReadOutcome::TimedOut,
+                    Err(e) => return ReadOutcome::Error(e.raw_os_error()),
+                }
+            }
+        }
         loop {
             let mut wait = self.timeout;
             let mut at_deadline = false;

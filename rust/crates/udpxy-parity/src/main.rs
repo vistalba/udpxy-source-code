@@ -70,6 +70,27 @@ fn usage() -> String {
     "usage: parity (record|replay) --bin PATH [--cases DIR] [--case FILTER] [--runs N] [--overrides DIR] [--env KEY=VAL]".to_owned()
 }
 
+/// UDP socket that sends multicast through the interface with address `ifaddr`
+/// (loopback in tests), TTL 1, loopback delivery on.
+pub(crate) fn mcast_sender(ifaddr: std::net::Ipv4Addr) -> Result<std::net::UdpSocket, String> {
+    let s = std::net::UdpSocket::bind((std::net::Ipv4Addr::UNSPECIFIED, 0))
+        .map_err(|e| e.to_string())?;
+    rustix::net::sockopt::set_ip_multicast_if(&s, &ifaddr).map_err(|e| e.to_string())?;
+    s.set_multicast_loop_v4(true).map_err(|e| e.to_string())?;
+    s.set_multicast_ttl_v4(1).map_err(|e| e.to_string())?;
+    Ok(s)
+}
+
+/// `kill(pid, SIGTERM)` for a process this harness started.
+pub(crate) fn sigterm(pid: u32) {
+    if let Some(p) = i32::try_from(pid)
+        .ok()
+        .and_then(rustix::process::Pid::from_raw)
+    {
+        let _ = rustix::process::kill_process(p, rustix::process::Signal::TERM);
+    }
+}
+
 fn main() -> ExitCode {
     match real_main() {
         Ok(true) => ExitCode::SUCCESS,

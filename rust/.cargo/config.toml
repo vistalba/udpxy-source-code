@@ -1,0 +1,3 @@
+[alias]
+# cargo xtask <command>: project automation written in Rust (crates/xtask)
+xtask = "run -q --release -p xtask --"
