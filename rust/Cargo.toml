@@ -6,7 +6,7 @@ members = ["crates/udpxy-core", "crates/udpxy-net", "crates/udpxy-app", "crates/
 version = "1.0.25"
 edition = "2021"
 license = "GPL-3.0-or-later"
-rust-version = "1.85"
+rust-version = "1.87"
 
 [workspace.dependencies]
 # Pure-Rust system calls (linux_raw backend: no C library involved).
