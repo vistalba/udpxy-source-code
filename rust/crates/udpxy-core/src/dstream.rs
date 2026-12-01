@@ -1,0 +1,368 @@
+//! Data-stream handling from `dpkt.c`: stream-type detection, RTP stripping into
+//! a packet registry, and the batching logic of `read_data`.
+//!
+//! I/O is abstracted behind [`PacketSource`], so the batching rules can be
+//! tested without sockets. File input/output (`UDPXY_FILEIO`, UDS format) is not
+//! part of the production build and therefore not ported (LIKELY_ISSUES C4).
+
+use crate::{ctime, rtp, tmlog};
+
+/// `ETHERNET_MTU`: max bytes read per datagram while the format is (or may be) RTP.
+pub const ETHERNET_MTU: usize = 1500;
+
+/// `upxfmt_t`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StreamType {
+    Unknown,
+    Ts,
+    RtpTs,
+    Raw,
+}
+
+impl StreamType {
+    /// `fmt2str`.
+    pub fn name(self) -> &'static str {
+        match self {
+            StreamType::Unknown => "UNKNOWN",
+            StreamType::Ts => "MPEG-TS",
+            StreamType::RtpTs => "RTP-TS",
+            StreamType::Raw => "RAW",
+        }
+    }
+}
+
+/// `get_mstream_type`: classify the first datagram.
+pub fn detect(data: &[u8]) -> StreamType {
+    let len = data.len();
+    if len < rtp::RTP_HDR_SIZE + 1 {
+        tmlog!("get_mstream_type: read [-1] bytes, not enough for RTP header\n");
+        return StreamType::Unknown;
+    }
+    if data[0] == rtp::MPEG_TS_SIG {
+        return StreamType::Ts;
+    }
+    if !rtp::verify(&data[..rtp::RTP_HDR_SIZE]) {
+        return StreamType::Unknown;
+    }
+    let Ok(hdrlen) = rtp::hdrlen(data) else {
+        return StreamType::Unknown;
+    };
+    // C also accepts hdrlen == len and then reads one byte past the datagram.
+    match data.get(hdrlen) {
+        Some(&rtp::MPEG_TS_SIG) => StreamType::RtpTs,
+        _ => StreamType::Unknown,
+    }
+}
+
+/// Relay command that created the stream.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    /// `/udp/`: probe the first datagram.
+    Udp,
+    /// `/rtp/`: assume RTP over TS, no checks.
+    Rtp,
+}
+
+/// `struct dstream_ctx`.
+#[derive(Debug)]
+pub struct DStream {
+    stype: StreamType,
+    check_fmt: bool,
+    scattered: bool,
+    drop_packet: bool,
+    mtu: usize,
+    /// Payload ranges `(offset, len)` inside the data buffer (scattered output).
+    pkts: Vec<(usize, usize)>,
+}
+
+impl DStream {
+    /// `init_dstream_ctx`.
+    pub fn new(mode: Mode, nmsgs: usize) -> Self {
+        let (stype, check_fmt, scattered) = match mode {
+            Mode::Udp => (StreamType::Unknown, true, false),
+            Mode::Rtp => (StreamType::RtpTs, false, true),
+        };
+        DStream {
+            stype,
+            check_fmt,
+            scattered,
+            drop_packet: false,
+            mtu: ETHERNET_MTU,
+            pkts: Vec::with_capacity(nmsgs.max(1)),
+        }
+    }
+
+    pub fn stream_type(&self) -> StreamType {
+        self.stype
+    }
+
+    /// `F_SCATTERED`: output is the list of payload segments, not the buffer.
+    pub fn is_scattered(&self) -> bool {
+        self.scattered
+    }
+
+    /// Registered payload segments of the current batch.
+    pub fn segments(&self) -> &[(usize, usize)] {
+        &self.pkts
+    }
+
+    /// `reset_pkt_registry`.
+    pub fn reset_registry(&mut self) {
+        self.drop_packet = false;
+        self.pkts.clear();
+    }
+
+    /// Bytes to request for the next datagram given `avail` free bytes.
+    fn chunk_len(&self, avail: usize) -> usize {
+        if self.stype == StreamType::RtpTs || self.check_fmt {
+            avail.min(self.mtu)
+        } else {
+            avail
+        }
+    }
+
+    /// Post-process a datagram received at `buf[off..off + n]`.
+    fn on_packet(&mut self, buf: &[u8], off: usize, n: usize) {
+        let pkt = &buf[off..off + n];
+        if self.check_fmt {
+            self.stype = detect(pkt);
+            match self.stype {
+                StreamType::RtpTs => self.scattered = true,
+                StreamType::Ts => self.scattered = false,
+                _ => {
+                    self.stype = StreamType::Raw;
+                    tmlog!("Unrecognized stream type\n");
+                }
+            }
+            tmlog!("Established stream as [{}]\n", self.stype.name());
+            self.check_fmt = false;
+        }
+        if self.scattered {
+            match rtp::payload(pkt) {
+                Some((o, l)) => self.pkts.push((off + o, l)),
+                None => self.drop_packet = true,
+            }
+        }
+    }
+}
+
+/// Outcome of one read from a [`PacketSource`] (C `read_buf` semantics:
+/// `EINTR` is retried by the source).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReadOutcome {
+    Data(usize),
+    Eof,
+    /// `EAGAIN`: receive timeout.
+    TimedOut,
+    /// Other error (errno).
+    Error(i32),
+}
+
+/// A datagram source (multicast socket).
+pub trait PacketSource {
+    fn read(&mut self, buf: &mut [u8]) -> ReadOutcome;
+    /// Descriptor number for log messages.
+    fn fd(&self) -> i32;
+}
+
+/// `struct rdata_opt`.
+#[derive(Debug, Clone, Copy)]
+pub struct ReadOpt {
+    /// Max datagrams per batch, `-1` = as many as fit.
+    pub max_frgs: i32,
+    /// Max seconds to hold data, `-1` = unlimited.
+    pub buf_tmout: i64,
+}
+
+/// `read_data`: fill `data` with up to `opt.max_frgs` datagrams. Returns the
+/// number of bytes in the buffer, or `None` (C `-1`) on timeout/error/EOF or
+/// when every datagram of the batch was dropped.
+pub fn read_data<S: PacketSource>(
+    ds: &mut DStream,
+    src: &mut S,
+    data: &mut [u8],
+    opt: &ReadOpt,
+) -> Option<usize> {
+    let data_len = data.len() as isize;
+    let start = ctime::now();
+    let mut n: isize = 0;
+    let mut nrcv: isize = -1;
+    let mut m: i32 = 0;
+    while opt.max_frgs < 0 || m < opt.max_frgs {
+        let off = n as usize;
+        nrcv = read_packet(ds, src, data, off);
+        if nrcv <= 0 {
+            break;
+        }
+        if ds.drop_packet {
+            ds.drop_packet = false;
+            m += 1;
+            continue;
+        }
+        n += nrcv;
+        if n >= data_len - nrcv {
+            break;
+        }
+        if opt.buf_tmout != -1 {
+            let held = ctime::now() - start;
+            if held >= opt.buf_tmout {
+                break;
+            }
+        }
+        m += 1;
+    }
+    if nrcv > 0 && n == 0 {
+        return None;
+    }
+    if nrcv > 0 {
+        Some(n as usize)
+    } else {
+        None
+    }
+}
+
+fn read_packet<S: PacketSource>(
+    ds: &mut DStream,
+    src: &mut S,
+    data: &mut [u8],
+    off: usize,
+) -> isize {
+    let avail = data.len().saturating_sub(off);
+    let chunk = if ds.stype == StreamType::Raw {
+        avail
+    } else {
+        ds.chunk_len(avail)
+    };
+    if chunk == 0 {
+        // C's read_buf does not call read() for a zero length.
+        tmlog!("read_data - EOF\n");
+        return 0;
+    }
+    let n = match src.read(&mut data[off..off + chunk]) {
+        ReadOutcome::Data(n) => n,
+        ReadOutcome::Eof => {
+            tmlog!("read_data - EOF\n");
+            return 0;
+        }
+        ReadOutcome::TimedOut => {
+            tmlog!("read_buf: socket time-out on read");
+            tmlog!("Receive on socket/file [{}] timed out\n", src.fd());
+            tmlog!("read_data - EOF\n");
+            return 0;
+        }
+        ReadOutcome::Error(e) => {
+            crate::mperror!(e, "read_buf: read");
+            tmlog!("read_data - EOF\n");
+            return 0;
+        }
+    };
+    if n == 0 {
+        tmlog!("read_data - EOF\n");
+        return 0;
+    }
+    if ds.stype != StreamType::Raw || ds.check_fmt {
+        ds.on_packet(data, off, n);
+    }
+    n as isize
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::VecDeque;
+
+    struct Fake(VecDeque<Vec<u8>>);
+    impl PacketSource for Fake {
+        fn read(&mut self, buf: &mut [u8]) -> ReadOutcome {
+            match self.0.pop_front() {
+                Some(p) => {
+                    let n = p.len().min(buf.len());
+                    buf[..n].copy_from_slice(&p[..n]);
+                    ReadOutcome::Data(n)
+                }
+                None => ReadOutcome::TimedOut,
+            }
+        }
+        fn fd(&self) -> i32 {
+            3
+        }
+    }
+
+    fn ts() -> Vec<u8> {
+        let mut v = vec![0x47u8; 1316];
+        v[1] = 1;
+        v
+    }
+
+    fn rtp(pt: u8) -> Vec<u8> {
+        let mut v = vec![0x80, pt, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1];
+        v.extend(ts());
+        v
+    }
+
+    #[test]
+    fn detects_types() {
+        assert_eq!(detect(&ts()), StreamType::Ts);
+        assert_eq!(detect(&rtp(33)), StreamType::RtpTs);
+        assert_eq!(detect(&rtp(96)), StreamType::Unknown);
+        assert_eq!(detect(&[1u8; 100]), StreamType::Unknown);
+        assert_eq!(detect(&[0x47u8; 5]), StreamType::Unknown);
+    }
+
+    #[test]
+    fn udp_ts_batches() {
+        let mut ds = DStream::new(Mode::Udp, 1);
+        let mut src = Fake(VecDeque::from(vec![ts(), ts()]));
+        let mut buf = vec![0u8; 2048];
+        let opt = ReadOpt {
+            max_frgs: 1,
+            buf_tmout: 1,
+        };
+        assert_eq!(read_data(&mut ds, &mut src, &mut buf, &opt), Some(1316));
+        assert!(!ds.is_scattered());
+        assert_eq!(read_data(&mut ds, &mut src, &mut buf, &opt), Some(1316));
+        assert_eq!(read_data(&mut ds, &mut src, &mut buf, &opt), None);
+    }
+
+    #[test]
+    fn udp_rtp_is_stripped() {
+        let mut ds = DStream::new(Mode::Udp, 1);
+        let mut src = Fake(VecDeque::from(vec![rtp(33)]));
+        let mut buf = vec![0u8; 2048];
+        let opt = ReadOpt {
+            max_frgs: 1,
+            buf_tmout: 1,
+        };
+        assert_eq!(read_data(&mut ds, &mut src, &mut buf, &opt), Some(1328));
+        assert!(ds.is_scattered());
+        assert_eq!(ds.segments(), &[(12, 1316)]);
+    }
+
+    #[test]
+    fn rtp_mode_drops_non_rtp() {
+        let mut ds = DStream::new(Mode::Rtp, 1);
+        let mut src = Fake(VecDeque::from(vec![ts()]));
+        let mut buf = vec![0u8; 2048];
+        let opt = ReadOpt {
+            max_frgs: 1,
+            buf_tmout: 1,
+        };
+        assert_eq!(read_data(&mut ds, &mut src, &mut buf, &opt), None);
+    }
+
+    #[test]
+    fn fill_until_full() {
+        let mut ds = DStream::new(Mode::Udp, 24);
+        let mut src = Fake((0..40).map(|_| ts()).collect());
+        let mut buf = vec![0u8; 32 * 1024];
+        let opt = ReadOpt {
+            max_frgs: -1,
+            buf_tmout: -1,
+        };
+        // 32768 / 1316 → stops when n >= len - nrcv
+        assert_eq!(
+            read_data(&mut ds, &mut src, &mut buf, &opt),
+            Some(24 * 1316)
+        );
+    }
+}

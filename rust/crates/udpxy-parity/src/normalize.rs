@@ -16,7 +16,7 @@ fn rules() -> Result<&'static Rules, String> {
         let re = |s: &str| Regex::new(s).map_err(|e| e.to_string());
         Ok(Rules {
             // "udpxy 1.0-25.2 (prod) standard [Linux 6.18 x86_64]"
-            uname: re(r"\[[A-Za-z]+ [^\]\n]* [A-Za-z0-9_]+\]")?,
+            uname: re(r"\[(?:Linux|FreeBSD|Darwin) [^\]\n]*\]")?,
             // asctime: "Tue Dec  1 07:51:59 2026"
             asctime: re(r"[A-Z][a-z]{2} [A-Z][a-z]{2} [ \d]\d \d\d:\d\d:\d\d \d{4}")?,
             // status page: server PID cell is the first cell of the 2nd row

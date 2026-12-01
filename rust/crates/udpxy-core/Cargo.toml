@@ -6,5 +6,19 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
+[dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+proptest = "1"
+
+[build-dependencies]
+cc = { version = "1", optional = true }
+
+[features]
+# Compile parts of the C original (../../../chipmunk) into the test binary and
+# compare Rust and C results (differential tests). Needs a C compiler.
+c-oracle = ["dep:cc"]
+
 [lints]
 workspace = true

@@ -1,24 +1,35 @@
 //! Entry point: dispatches on the program name like `chipmunk/main.c`.
-//! `udpxy` runs the relay daemon, `udpxrec` the recorder (P4/P5).
+//! `udpxy` runs the relay daemon, `udpxrec` the recorder.
 
+mod getopt;
+mod stream;
+mod sys;
+mod udpxrec;
+mod udpxy;
+
+use std::ffi::OsString;
+use std::io::Write;
 use std::path::Path;
-use std::process::ExitCode;
 
-fn main() -> ExitCode {
-    let argv0 = std::env::args_os().next().unwrap_or_default();
-    let name = Path::new(&argv0)
+/// Write to stderr, ignoring errors (stderr may be closed after daemonize).
+pub(crate) fn eprint_raw(s: &str) {
+    let _ = std::io::stderr().write_all(s.as_bytes());
+}
+
+fn main() {
+    let args: Vec<OsString> = std::env::args_os().collect();
+    let argv0 = args.first().cloned().unwrap_or_default();
+    let app = Path::new(&argv0)
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-
-    match name.as_str() {
-        "udpxy" | "udpxrec" => {
-            eprintln!("{name}: Rust port not implemented yet (see rust/MIGRATION_PLAN.md)");
-            ExitCode::FAILURE
-        }
+    let rc = match app.as_str() {
+        "udpxy" => udpxy::main(&args),
+        "udpxrec" => udpxrec::main(&args),
         _ => {
-            eprintln!("{name}: unsupported application name");
-            ExitCode::FAILURE
+            eprint_raw(&format!("Unsupported udpxy module [{app}]\n"));
+            1
         }
-    }
+    };
+    std::process::exit(rc);
 }
