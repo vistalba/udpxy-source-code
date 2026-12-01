@@ -1,18 +1,19 @@
 //! `udpxrec`: record a multicast channel into a file (`udpxrec.c`).
 
+use crate::eprint_raw;
 use crate::getopt::{Getopt, Opt};
-use crate::stream::{self, FdSource, IoVecs};
-use crate::{eprint_raw, sys};
-use socket2::Socket;
-use std::ffi::{CString, OsString};
+use crate::stream::{self, FdSource};
+use crate::sys::{self, Readable, EAGAIN, EINTR, EINVAL};
+use rustix::fd::{AsFd, OwnedFd};
+use rustix::fs::{Mode as FileMode, OFlags};
+use std::ffi::OsString;
 use std::net::Ipv4Addr;
-use std::os::fd::AsRawFd;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use udpxy_core::dstream::{self, DStream, Mode, ReadOpt};
 use udpxy_core::opt::{self, calc_buf_settings, UdpxrecOpt};
 use udpxy_core::{appinfo, compat, cstr, ctime, log, mperror, tmlog, util};
 use udpxy_net::ifaddr;
-use udpxy_net::sock::{self, Membership};
+use udpxy_net::sock::{self, Membership, Socket};
 
 const OPTMASK: &str = "vb:e:M:p:B:n:m:l:c:s:i:R:u:T";
 
@@ -285,7 +286,7 @@ pub fn main(args: &[OsString]) -> i32 {
         return rc;
     }
 
-    let rc = run(&mut o, no_daemon, custom_log);
+    let rc = run(&mut o, args, no_daemon, custom_log);
     // C prints an empty program name here (B22)
     tmlog!(
         "{} is exiting with rc=[{rc}]\n",
@@ -295,7 +296,7 @@ pub fn main(args: &[OsString]) -> i32 {
     rc
 }
 
-fn run(o: &mut UdpxrecOpt, no_daemon: bool, custom_log: bool) -> i32 {
+fn run(o: &mut UdpxrecOpt, args: &[OsString], no_daemon: bool, custom_log: bool) -> i32 {
     if o.mcast_addr.is_empty() {
         o.mcast_addr = appinfo::IPV4_ALL.to_owned();
     }
@@ -315,7 +316,7 @@ fn run(o: &mut UdpxrecOpt, no_daemon: bool, custom_log: bool) -> i32 {
             eprint_raw("pidfile must be specified to run as daemon\n");
             return 1;
         }
-        if sys::daemonize() != 0 {
+        if sys::daemonize(args) != 0 {
             return 3;
         }
     }
@@ -326,20 +327,14 @@ fn run(o: &mut UdpxrecOpt, no_daemon: bool, custom_log: bool) -> i32 {
         }
     }
     let _ = sys::set_nice(o.nice_incr);
-    for sig in [
-        libc::SIGTERM,
-        libc::SIGQUIT,
-        libc::SIGINT,
-        libc::SIGALRM,
-        libc::SIGPIPE,
-    ] {
-        if sys::set_handler(sig, sys::Handler::Quit).is_err() {
-            eprint_raw(&format!(
-                "sigaction-quit: {}\n",
-                cstr::strerror(sys::errno())
-            ));
-            return 3;
-        }
+    // Quit signals are read from a signalfd; the end time (C: alarm) is a
+    // deadline of the reads; SIGPIPE is ignored (EPIPE ends the recording).
+    if let Err(e) = sys::init_signals(&[sys::SIGTERM, sys::SIGQUIT, sys::SIGINT]) {
+        eprint_raw(&format!(
+            "sigaction-quit: {}\n",
+            cstr::strerror(sys::errno_of(&e))
+        ));
+        return 3;
     }
     let mut reuse = None;
     if o.bg_time != 0 {
@@ -369,7 +364,7 @@ fn subscribe(o: &UdpxrecOpt) -> Result<(Socket, Membership), i32> {
     } else {
         cstr::inet_aton(&o.ssm_addr).ok_or_else(|| {
             mperror!(
-                sys::errno(),
+                EINVAL,
                 "subscribe: Invalid source address (SSM) [{}]: inet_aton",
                 o.ssm_addr
             );
@@ -378,7 +373,7 @@ fn subscribe(o: &UdpxrecOpt) -> Result<(Socket, Membership), i32> {
     };
     let group = cstr::inet_aton(&o.rec_channel).ok_or_else(|| {
         mperror!(
-            sys::errno(),
+            EINVAL,
             "subscribe: Invalid subscription [{}:{}]: inet_aton",
             o.rec_channel,
             o.rec_port
@@ -387,7 +382,7 @@ fn subscribe(o: &UdpxrecOpt) -> Result<(Socket, Membership), i32> {
     })?;
     let ifaddr = cstr::inet_aton(&o.mcast_addr).ok_or_else(|| {
         mperror!(
-            sys::errno(),
+            EINVAL,
             "subscribe: Invalid multicast interface: [{}]: inet_aton",
             o.mcast_addr
         );
@@ -414,28 +409,26 @@ fn verify_channel(o: &UdpxrecOpt) -> (i32, Option<(Socket, Membership)>) {
         Err(rc) => return (rc, None),
     };
     let mut rc = 0;
-    if let Err(e) = s.set_read_timeout(Some(Duration::from_secs(2))) {
-        mperror!(
-            e.raw_os_error().unwrap_or(0),
-            "verify_channel: setsockopt - SO_RCVTIMEO"
-        );
-        rc = 3;
-    } else {
+    {
         let mut buf = [0u8; 16];
-        let res = if compat::modern() {
-            sys::peek(s.as_raw_fd(), &mut buf)
-        } else {
-            sys::read(s.as_raw_fd(), &mut buf)
+        // 2 s like the original's SO_RCVTIMEO; a quit signal ends the wait
+        let res = match sys::wait_readable(s.as_fd(), Some(Duration::from_secs(2))) {
+            Readable::Yes if compat::modern() => {
+                rustix::net::recv(&s, &mut buf, rustix::net::RecvFlags::PEEK)
+                    .map(|(n, _)| n)
+                    .map_err(|e| e.raw_os_error())
+            }
+            Readable::Yes => rustix::io::read(&s, &mut buf).map_err(|e| e.raw_os_error()),
+            Readable::Timeout => Err(EAGAIN),
+            Readable::Quit => Err(EINTR),
+            Readable::Error(e) => Err(e),
         };
         match res {
             Ok(n) if n > 0 => tmlog!("verify_channel: read [{n}] bytes from source channel\n"),
             other => {
-                let e = match other {
-                    Err(e) => e.raw_os_error().unwrap_or(0),
-                    Ok(_) => 0,
-                };
+                let e = other.err().unwrap_or(0);
                 mperror!(e, "channel read");
-                if e == libc::EAGAIN {
+                if e == EAGAIN {
                     tmlog!("failed to read from [{}:{}]\n", o.rec_channel, o.rec_port);
                 }
                 rc = 3;
@@ -484,29 +477,18 @@ fn wait_till(endtime: i64, update_sec: i32) -> i32 {
 
 /// Open the destination like C: the permission bits are OR-ed into the open
 /// flags, which on Linux adds `O_EXCL` (S_IWUSR == 0200) — an existing file is
-/// not overwritten (LIKELY_ISSUES B26).
-fn open_dest(path: &str) -> std::io::Result<std::os::fd::OwnedFd> {
-    use std::os::fd::FromRawFd;
-    let cpath = CString::new(path).map_err(|_| std::io::Error::from_raw_os_error(libc::EINVAL))?;
-    let mode = libc::S_IRUSR | libc::S_IWUSR | libc::S_IRGRP | libc::S_IROTH;
+/// not overwritten (LIKELY_ISSUES B26). Large files are always enabled
+/// (rustix adds `O_LARGEFILE` on 32-bit targets).
+fn open_dest(path: &str) -> Result<OwnedFd, i32> {
+    const MODE_BITS: u32 = 0o644; // S_IRUSR | S_IWUSR | S_IRGRP | S_IROTH
     let flags = if compat::modern() {
         // modern: overwrite as intended, but never through a symlink (B26)
-        libc::O_CREAT
-            | libc::O_TRUNC
-            | libc::O_WRONLY
-            | libc::O_NOFOLLOW
-            | libc::O_CLOEXEC
-            | libc::O_LARGEFILE
+        OFlags::CREATE | OFlags::TRUNC | OFlags::WRONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC
     } else {
-        libc::O_CREAT | libc::O_TRUNC | libc::O_WRONLY | (mode as libc::c_int) | libc::O_LARGEFILE
+        OFlags::CREATE | OFlags::TRUNC | OFlags::WRONLY | OFlags::from_bits_retain(MODE_BITS)
     };
-    // SAFETY: cpath is a valid C string; the returned descriptor is owned below.
-    let fd = unsafe { libc::open(cpath.as_ptr(), flags, mode) };
-    if fd < 0 {
-        return Err(std::io::Error::last_os_error());
-    }
-    // SAFETY: fd was just opened and is owned exclusively here.
-    Ok(unsafe { std::os::fd::OwnedFd::from_raw_fd(fd) })
+    rustix::fs::open(path, flags, FileMode::from_bits_truncate(MODE_BITS))
+        .map_err(|e| e.raw_os_error())
 }
 
 /// `record`: the recording loop.
@@ -527,19 +509,11 @@ fn record(o: &UdpxrecOpt, reuse: Option<(Socket, Membership)>) -> i32 {
     let mut rc = 0;
     let mut dest = None;
     let mut ds = None;
-    if let Err(e) = s.set_read_timeout(Some(Duration::from_secs(5))) {
-        mperror!(
-            e.raw_os_error().unwrap_or(0),
-            "record: setsockopt - SO_RCVTIMEO"
-        );
-        rc = 3;
-    } else {
+    let mut deadline = None;
+    {
         match open_dest(&dst) {
             Err(e) => {
-                mperror!(
-                    e.raw_os_error().unwrap_or(0),
-                    "record: cannot create destination file [{dst}]"
-                );
+                mperror!(e, "record: cannot create destination file [{dst}]");
                 rc = 3;
             }
             Ok(fd) => {
@@ -556,7 +530,9 @@ fn record(o: &UdpxrecOpt, reuse: Option<(Socket, Membership)>) -> i32 {
                     let _ = sys::set_nice(o.nice_incr);
                     if o.end_time != 0 {
                         let wtime = (o.end_time - ctime::now()).max(0);
-                        sys::alarm(u32::try_from(wtime).unwrap_or(u32::MAX));
+                        deadline = Some(
+                            Instant::now() + Duration::from_secs(u64::try_from(wtime).unwrap_or(0)),
+                        );
                         tmlog!("Recording will end in [{wtime}] seconds\n");
                     }
                 }
@@ -570,10 +546,11 @@ fn record(o: &UdpxrecOpt, reuse: Option<(Socket, Membership)>) -> i32 {
             max_frgs: o.rbuf_msgs,
             buf_tmout: -1,
         };
-        let mut src = FdSource { fd: s.as_raw_fd() };
-        let mut iov = IoVecs::default();
+        // 5 s receive timeout like the original's SO_RCVTIMEO
+        let mut src = FdSource::new(s.as_fd(), Some(Duration::from_secs(5)));
+        src.deadline = deadline;
         let mut rfr_tm = ctime::now();
-        let dfd = dest.as_raw_fd();
+        let dfd = dest.as_fd();
         while rc == 0 && !sys::must_quit() {
             if o.mcast_refresh > 0 {
                 let now = ctime::now();
@@ -583,7 +560,7 @@ fn record(o: &UdpxrecOpt, reuse: Option<(Socket, Membership)>) -> i32 {
                 }
             }
             let Some(nrcv) = dstream::read_data(ds, &mut src, &mut data, &ropt) else {
-                // modern: the end time (SIGALRM) or a stop signal is a normal end (B19)
+                // modern: the end time (C: SIGALRM) or a stop signal is a normal end (B19)
                 rc = if compat::modern() && sys::must_quit() {
                     0
                 } else {
@@ -609,7 +586,7 @@ fn record(o: &UdpxrecOpt, reuse: Option<(Socket, Membership)>) -> i32 {
                     seg.1 = seg.1.min(budget);
                     budget -= seg.1;
                 }
-                let nwr = stream::write_segments(dfd, &data, &segs, true, &mut iov);
+                let nwr = stream::write_segments(dfd, &data, &segs, true);
                 if nwr < 0 {
                     rc = 3;
                     break;
@@ -627,7 +604,7 @@ fn record(o: &UdpxrecOpt, reuse: Option<(Socket, Membership)>) -> i32 {
                 if o.max_fsize != 0 && (n_total + nrcv as u64) as i64 >= o.max_fsize {
                     break;
                 }
-                let nwr = stream::write_data(ds, &data, nrcv, dfd, &mut iov, o.is_verbose);
+                let nwr = stream::write_data(ds, &data, nrcv, dfd, o.is_verbose);
                 if nwr == stream::IO_ERR {
                     rc = 3;
                     break;
@@ -640,7 +617,6 @@ fn record(o: &UdpxrecOpt, reuse: Option<(Socket, Membership)>) -> i32 {
         }
     }
     tmlog!("Recording to file=[{dst}] stopped at filesize=[{n_total}] bytes\n");
-    sys::alarm(0);
     sock::close_mcast_listener(s, &m);
     drop(dest);
     rc

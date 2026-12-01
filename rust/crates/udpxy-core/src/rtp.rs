@@ -20,7 +20,7 @@ pub const P_MPGTS: u8 = 0x21;
 
 /// Value of a byte read through C `char` on this target.
 pub fn cbyte(b: u8) -> i64 {
-    crate::cstr::widen(libc::c_char::from_ne_bytes([b]))
+    crate::cstr::widen(core::ffi::c_char::from_ne_bytes([b]))
 }
 
 /// `RTP_verify`: true if `buf` starts with an RTP v2 header carrying MPEG audio,
@@ -163,7 +163,7 @@ mod tests {
             3,
             4,
         ];
-        v.extend(std::iter::repeat(0u8).take(4 * cc as usize));
+        v.extend(std::iter::repeat_n(0u8, 4 * cc as usize));
         v
     }
 

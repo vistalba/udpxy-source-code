@@ -1,8 +1,9 @@
 //! Server and client context (`ctx.c`): client table and throughput statistics
 //! sent from relay children to the server over a pipe.
 
-use crate::sys;
-use std::os::fd::RawFd;
+use crate::sys::{EAGAIN, EINTR};
+use rustix::fd::{AsFd, OwnedFd};
+use rustix::pipe::PipeFlags;
 use udpxy_core::rparse::Request;
 use udpxy_core::statuspage::ClientInfo;
 use udpxy_core::{ctime, mperror, tmlog};
@@ -46,7 +47,7 @@ impl TputStat {
 /// `struct client_ctx`.
 #[derive(Debug, Clone, Default)]
 pub struct Client {
-    pub pid: libc::pid_t,
+    pub pid: i32,
     pub mcast_addr: String,
     pub mcast_port: u16,
     pub src_addr: String,
@@ -85,18 +86,20 @@ pub struct ServerCtx {
     pub clfree: usize,
     pub rcv_tmout: u16,
     pub snd_tmout: u16,
-    /// Statistics pipe: read end (server), write end (children).
-    pub cpipe: [RawFd; 2],
+    /// Statistics pipe: read end (server, non-blocking) and write end
+    /// (handed to each relay process as its standard output).
+    pub pipe_r: Option<OwnedFd>,
+    pub pipe_w: Option<OwnedFd>,
 }
 
 impl ServerCtx {
     /// `init_server_ctx`.
     pub fn new(max: usize, laddr: &str, lport: u16, mifc_addr: &str) -> Result<Self, i32> {
-        let (r, w) = sys::pipe().map_err(|e| {
-            mperror!(e.raw_os_error().unwrap_or(0), "init_server_ctx: pipe");
+        let (r, w) = rustix::pipe::pipe_with(PipeFlags::CLOEXEC).map_err(|e| {
+            mperror!(e.raw_os_error(), "init_server_ctx: pipe");
             3
         })?;
-        if udpxy_net::sock::set_nblock(r, true).is_err() {
+        if udpxy_net::sock::set_nblock(&r, true).is_err() {
             return Err(3);
         }
         Ok(ServerCtx {
@@ -110,34 +113,26 @@ impl ServerCtx {
             clfree: max,
             rcv_tmout: 0,
             snd_tmout: 0,
-            cpipe: [r, w],
+            pipe_r: Some(r),
+            pipe_w: Some(w),
         })
     }
 
     /// `free_server_ctx`: close the pipe ends still open.
     pub fn close_pipes(&mut self) {
-        for fd in &mut self.cpipe {
-            if *fd >= 0 {
-                if let Err(e) = sys::close(*fd) {
-                    mperror!(
-                        e.raw_os_error().unwrap_or(0),
-                        "free_server_ctx: close(pipe)"
-                    );
-                }
-                *fd = -1;
-            }
-        }
+        self.pipe_r = None;
+        self.pipe_w = None;
     }
 
     /// `find_client`.
-    pub fn find_client(&self, pid: libc::pid_t) -> Option<usize> {
+    pub fn find_client(&self, pid: i32) -> Option<usize> {
         self.cl.iter().position(|c| c.pid == pid)
     }
 
     /// `add_client`. `peer` is the HTTP client's address (`get_src_info`).
     pub fn add_client(
         &mut self,
-        pid: libc::pid_t,
+        pid: i32,
         maddr: &str,
         mport: u16,
         peer: std::io::Result<std::net::SocketAddrV4>,
@@ -176,7 +171,7 @@ impl ServerCtx {
     }
 
     /// `delete_client`.
-    pub fn delete_client(&mut self, pid: libc::pid_t) {
+    pub fn delete_client(&mut self, pid: i32) {
         if let Some(i) = self.find_client(pid) {
             self.cl[i].pid = 0;
             self.cl[i].tail.clear();
@@ -188,7 +183,10 @@ impl ServerCtx {
     /// `tpstat_read`: one statistics record from the pipe.
     pub fn tpstat_read(&mut self) {
         let mut buf = [0u8; TPUT_STAT_LEN];
-        match sys::read(self.cpipe[0], &mut buf) {
+        let Some(r) = self.pipe_r.as_ref() else {
+            return;
+        };
+        match rustix::io::read(r, &mut buf) {
             Ok(0) => {}
             Ok(n) if n != TPUT_STAT_LEN => {
                 tmlog!("tpstat_read - read [{n}] bytes from pipe, expected [{TPUT_STAT_LEN}]\n");
@@ -201,8 +199,8 @@ impl ServerCtx {
                 }
             }
             Err(e) => {
-                let c = e.raw_os_error().unwrap_or(0);
-                if c != libc::EINTR && c != libc::EAGAIN {
+                let c = e.raw_os_error();
+                if c != EINTR && c != EAGAIN {
                     mperror!(c, "tpstat_read: read");
                 }
             }
@@ -231,7 +229,7 @@ impl TpsData {
 
     /// `tpstat_update`: send an update every 1000 datagrams or 10 seconds.
     /// (C counts loop iterations, which equal datagrams without batching.)
-    pub fn update(&mut self, pipe_w: RawFd, nbytes: isize, datagrams: u32) {
+    pub fn update(&mut self, pipe_w: impl AsFd, nbytes: isize, datagrams: u32) {
         const MAX_NOUPDATE_ITER: f64 = 1000.0;
         const MAX_SEC: f64 = 10.0;
         self.nbytes += nbytes as f64;
@@ -246,15 +244,15 @@ impl TpsData {
             nbytes: self.nbytes,
             nsec,
         };
-        let ok = match sys::write(pipe_w, &ts.to_bytes()) {
+        let ok = match rustix::io::write(pipe_w, &ts.to_bytes()) {
             Ok(n) if n == TPUT_STAT_LEN => true,
             Ok(n) => {
                 tmlog!("tpstat_update - wrote [{n}] bytes to pipe, expected [{TPUT_STAT_LEN}]\n");
                 false
             }
             Err(e) => {
-                let c = e.raw_os_error().unwrap_or(0);
-                if c != libc::EINTR && c != libc::EAGAIN {
+                let c = e.raw_os_error();
+                if c != EINTR && c != EAGAIN {
                     mperror!(c, "tpstat_update: write");
                     false
                 } else {

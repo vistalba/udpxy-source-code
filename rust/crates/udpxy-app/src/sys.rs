@@ -1,401 +1,347 @@
-//! Thin, audited wrappers around the POSIX calls the original uses for process
-//! control: signals, fork/wait, pselect, pipes, daemonize, pidfile, nice.
+//! Process control in pure Rust (no C library calls from this crate):
+//! signals through `signalfd`, waiting with `poll`, child processes,
+//! daemon mode, pidfile, nice value and Linux capabilities.
 //!
-//! All `unsafe` of the application lives here. The process never starts a
-//! thread (ADR-002), which is what makes `fork` sound.
+//! System calls go through `rustix` (linux_raw backend) and, for the two that
+//! `rustix` does not wrap (`rt_sigprocmask`, `signalfd4`), the `syscalls`
+//! crate. No signal handler is ever installed: the signals the program reacts
+//! to are blocked and read from a `signalfd`, so there is no async-signal
+//! context and no `unsafe` handler code at all.
 
-use std::ffi::CString;
+use rustix::event::{PollFd, PollFlags, Timespec};
+use rustix::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
+use rustix::io::Errno;
+use rustix::process::{Pid, Signal, WaitOptions};
+use rustix::thread::CapabilitySet;
 use std::io;
-use std::os::fd::RawFd;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
+use syscalls::{syscall, Sysno};
 use udpxy_core::mperror;
 
-/// Set by SIGTERM/SIGQUIT/SIGINT (and SIGALRM/SIGPIPE in udpxrec): `g_quit`.
-pub static QUIT: AtomicBool = AtomicBool::new(false);
+// Signal numbers (identical on x86_64, aarch64 and arm).
+pub const SIGHUP: i32 = 1;
+pub const SIGINT: i32 = 2;
+pub const SIGQUIT: i32 = 3;
+pub const SIGTERM: i32 = 15;
+pub const SIGCHLD: i32 = 17;
+
+// errno values used for decisions (asm-generic, identical on all targets).
+pub const EINTR: i32 = 4;
+pub const EAGAIN: i32 = 11;
+pub const EINVAL: i32 = 22;
+pub const EPIPE: i32 = 32;
+pub const ECONNRESET: i32 = 104;
+
+/// Set by SIGTERM/SIGQUIT/SIGINT (and the udpxrec end time): `g_quit`.
+static QUIT: AtomicBool = AtomicBool::new(false);
 /// Set by SIGCHLD: `g_childexit`.
 pub static CHILD_EXIT: AtomicBool = AtomicBool::new(false);
-/// Set by SIGALRM in udpxrec: `g_alarm`.
-pub static ALARM: AtomicBool = AtomicBool::new(false);
 
-pub fn errno() -> i32 {
-    io::Error::last_os_error().raw_os_error().unwrap_or(0)
-}
+/// The process' `signalfd` (created by [`init_signals`]).
+static SIGFD: OnceLock<OwnedFd> = OnceLock::new();
 
 pub fn must_quit() -> bool {
     QUIT.load(Ordering::SeqCst)
 }
 
-extern "C" fn on_quit(sig: libc::c_int) {
+/// Request the end of the main loop (as a quit signal would).
+pub fn request_quit() {
     QUIT.store(true, Ordering::SeqCst);
-    if sig == libc::SIGALRM {
-        ALARM.store(true, Ordering::SeqCst);
-    }
 }
 
-extern "C" fn on_child(_sig: libc::c_int) {
-    CHILD_EXIT.store(true, Ordering::SeqCst);
+pub fn errno_of(e: &io::Error) -> i32 {
+    e.raw_os_error().unwrap_or(0)
 }
 
-/// Signal dispositions used by the original.
-#[derive(Debug, Clone, Copy)]
-pub enum Handler {
-    Quit,
-    Child,
-    Ignore,
+fn sigmask(signals: &[i32]) -> u64 {
+    signals
+        .iter()
+        .filter(|&&s| (1..=64).contains(&s))
+        .fold(0u64, |m, &s| m | (1u64 << (s - 1)))
 }
 
-/// `sigaction(sig, {handler, empty mask, flags 0})`. No `SA_RESTART`, so
-/// blocking calls return `EINTR` exactly like in the C build.
-pub fn set_handler(sig: libc::c_int, h: Handler) -> io::Result<()> {
-    let handler: libc::sighandler_t = match h {
-        Handler::Quit => on_quit as extern "C" fn(libc::c_int) as libc::sighandler_t,
-        Handler::Child => on_child as extern "C" fn(libc::c_int) as libc::sighandler_t,
-        Handler::Ignore => libc::SIG_IGN,
-    };
-    // SAFETY: the handlers only store to atomics (async-signal-safe); the
-    // sigaction struct is zero-initialized and then filled completely.
+fn to_io(e: syscalls::Errno) -> io::Error {
+    io::Error::from_raw_os_error(e.into_raw())
+}
+
+/// Block `signals` and route them to a `signalfd` (`SFD_CLOEXEC |
+/// SFD_NONBLOCK`). Child processes start with an empty mask (the standard
+/// library resets it before `exec`).
+pub fn init_signals(signals: &[i32]) -> io::Result<()> {
+    const SIG_BLOCK: usize = 0;
+    const SFD_FLAGS: usize = 0o2_000_000 | 0o4_000; // O_CLOEXEC | O_NONBLOCK
+    let mask = sigmask(signals);
+    let size = std::mem::size_of::<u64>();
+    // SAFETY: `mask` is a live kernel sigset (64 bits, `size` bytes) that the
+    // kernel only reads; no old mask is requested (null pointer).
     unsafe {
-        let mut act: libc::sigaction = std::mem::zeroed();
-        act.sa_sigaction = handler;
-        libc::sigemptyset(&mut act.sa_mask);
-        act.sa_flags = 0;
-        if libc::sigaction(sig, &act, std::ptr::null_mut()) < 0 {
-            return Err(io::Error::last_os_error());
-        }
+        syscall!(
+            Sysno::rt_sigprocmask,
+            SIG_BLOCK,
+            &mask as *const u64,
+            0usize,
+            size
+        )
     }
+    .map_err(to_io)?;
+    // SAFETY: as above; -1 asks for a new descriptor.
+    let fd = unsafe {
+        syscall!(
+            Sysno::signalfd4,
+            usize::MAX,
+            &mask as *const u64,
+            size,
+            SFD_FLAGS
+        )
+    }
+    .map_err(to_io)?;
+    let raw = i32::try_from(fd).map_err(|_| io::Error::from_raw_os_error(EINVAL))?;
+    // SAFETY: the kernel just returned this new descriptor; nothing else owns it.
+    let owned = unsafe { OwnedFd::from_raw_fd(raw) };
+    // A second call (never made) would keep the first descriptor.
+    let _ = SIGFD.set(owned);
     Ok(())
 }
 
-/// A signal set.
-#[derive(Clone, Copy)]
-pub struct SigSet(libc::sigset_t);
+/// The `signalfd`, if signals were initialised.
+pub fn signal_fd() -> Option<BorrowedFd<'static>> {
+    SIGFD.get().map(AsFd::as_fd)
+}
 
-impl SigSet {
-    pub fn of(signals: &[libc::c_int]) -> Self {
-        // SAFETY: sigemptyset initializes the set; sigaddset only writes into it.
-        unsafe {
-            let mut s: libc::sigset_t = std::mem::zeroed();
-            libc::sigemptyset(&mut s);
-            for &sig in signals {
-                libc::sigaddset(&mut s, sig);
+/// Read all pending signals and update the quit / child flags.
+pub fn drain_signals() {
+    let Some(fd) = signal_fd() else { return };
+    // struct signalfd_siginfo is 128 bytes; ssi_signo is the first u32.
+    let mut buf = [0u8; 128 * 8];
+    while let Ok(n) = rustix::io::read(fd, &mut buf) {
+        if n == 0 {
+            break;
+        }
+        for rec in buf[..n].chunks_exact(128) {
+            let signo = i32::from_ne_bytes([rec[0], rec[1], rec[2], rec[3]]);
+            match signo {
+                SIGCHLD => CHILD_EXIT.store(true, Ordering::SeqCst),
+                SIGTERM | SIGQUIT | SIGINT => request_quit(),
+                _ => {}
             }
-            SigSet(s)
         }
     }
 }
 
-/// `sigprocmask(how, set, &old)`; returns the previous mask.
-pub fn sigprocmask(how: libc::c_int, set: &SigSet) -> io::Result<SigSet> {
-    // SAFETY: both pointers reference valid sigset_t values owned by this frame.
-    unsafe {
-        let mut old: libc::sigset_t = std::mem::zeroed();
-        if libc::sigprocmask(how, &set.0, &mut old) != 0 {
-            return Err(io::Error::last_os_error());
-        }
-        Ok(SigSet(old))
+fn timespec(d: Duration) -> Timespec {
+    Timespec {
+        tv_sec: i64::try_from(d.as_secs()).unwrap_or(i64::MAX),
+        tv_nsec: i64::from(d.subsec_nanos()),
     }
 }
 
-/// Restore a mask returned by [`sigprocmask`].
-pub fn sigsetmask(set: &SigSet) {
-    // SAFETY: valid sigset_t pointer, old mask not requested.
-    unsafe {
-        libc::sigprocmask(libc::SIG_SETMASK, &set.0, std::ptr::null_mut());
-    }
-}
-
-/// Result of [`pselect_read`].
-pub enum Select {
-    /// Ready descriptors (subset of the input).
-    Ready(Vec<RawFd>),
+/// Result of [`wait_ready`].
+pub enum Wait {
+    /// Indices (into the input) of the readable descriptors.
+    Ready(Vec<usize>),
     Timeout,
-    Interrupted,
+    /// Only a signal arrived (flags updated, see [`must_quit`]).
+    Signal,
     Error(i32),
 }
 
-/// `pselect` for readability on `fds` with optional timeout and the signal
-/// mask `mask` applied atomically during the wait.
-pub fn pselect_read(fds: &[RawFd], timeout_sec: Option<i64>, mask: &SigSet) -> Select {
-    let Some(&maxfd) = fds.iter().max() else {
-        return Select::Error(libc::EINVAL);
-    };
-    if fds
+/// `poll` for readability on `fds` plus the `signalfd`, with an optional
+/// timeout. Pending signals are drained before returning.
+pub fn wait_ready(fds: &[BorrowedFd<'_>], timeout: Option<Duration>) -> Wait {
+    let sig = signal_fd();
+    let mut pfds: Vec<PollFd<'_>> = fds
         .iter()
-        .any(|&fd| fd < 0 || fd >= libc::FD_SETSIZE as RawFd)
-    {
-        return Select::Error(libc::EBADF);
+        .map(|&fd| PollFd::from_borrowed_fd(fd, PollFlags::IN))
+        .collect();
+    if let Some(s) = sig {
+        pfds.push(PollFd::from_borrowed_fd(s, PollFlags::IN));
     }
-    // SAFETY: fd_set is plain data initialized by FD_ZERO; all descriptors were
-    // checked to be within [0, FD_SETSIZE); the timespec and mask outlive the call.
-    unsafe {
-        let mut set: libc::fd_set = std::mem::zeroed();
-        libc::FD_ZERO(&mut set);
-        for &fd in fds {
-            libc::FD_SET(fd, &mut set);
+    let ts = timeout.map(timespec);
+    match rustix::event::poll(&mut pfds, ts.as_ref()) {
+        Err(Errno::INTR) => Wait::Signal,
+        Err(e) => Wait::Error(e.raw_os_error()),
+        Ok(0) => Wait::Timeout,
+        Ok(_) => {
+            let ready: Vec<usize> = pfds[..fds.len()]
+                .iter()
+                .enumerate()
+                .filter(|(_, p)| !p.revents().is_empty())
+                .map(|(i, _)| i)
+                .collect();
+            if sig.is_some() && pfds.last().is_some_and(|p| !p.revents().is_empty()) {
+                drain_signals();
+                if ready.is_empty() {
+                    return Wait::Signal;
+                }
+            }
+            Wait::Ready(ready)
         }
-        let ts = timeout_sec.map(|s| libc::timespec {
-            tv_sec: s as libc::time_t,
-            tv_nsec: 0,
-        });
-        let tsp = ts
-            .as_ref()
-            .map_or(std::ptr::null(), |t| t as *const libc::timespec);
-        let n = libc::pselect(
-            maxfd + 1,
-            &mut set,
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-            tsp,
-            &mask.0,
-        );
-        if n < 0 {
-            let e = errno();
-            return if e == libc::EINTR {
-                Select::Interrupted
-            } else {
-                Select::Error(e)
-            };
-        }
-        if n == 0 {
-            return Select::Timeout;
-        }
-        Select::Ready(
-            fds.iter()
-                .copied()
-                .filter(|&fd| libc::FD_ISSET(fd, &set))
-                .collect(),
-        )
     }
 }
 
-/// `fork()`: `Ok(Some(pid))` in the parent, `Ok(None)` in the child.
-pub fn fork() -> io::Result<Option<libc::pid_t>> {
-    // SAFETY: the process is single-threaded (ADR-002), so the child gets a
-    // consistent copy of all state, including locks.
-    match unsafe { libc::fork() } {
-        -1 => Err(io::Error::last_os_error()),
-        0 => Ok(None),
-        pid => Ok(Some(pid)),
+/// Outcome of [`wait_readable`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Readable {
+    Yes,
+    Timeout,
+    /// A quit signal arrived.
+    Quit,
+    Error(i32),
+}
+
+/// Wait until `fd` is readable, the timeout passes, or a quit signal arrives
+/// (other signals, e.g. SIGCHLD, do not end the wait).
+pub fn wait_readable(fd: BorrowedFd<'_>, timeout: Option<Duration>) -> Readable {
+    let deadline = timeout.map(|t| Instant::now() + t);
+    loop {
+        if must_quit() {
+            return Readable::Quit;
+        }
+        let left = deadline.map(|d| d.saturating_duration_since(Instant::now()));
+        match wait_ready(&[fd], left) {
+            Wait::Ready(_) => return Readable::Yes,
+            Wait::Timeout => return Readable::Timeout,
+            Wait::Error(e) => return Readable::Error(e),
+            Wait::Signal => {}
+        }
+    }
+}
+
+/// `sleep(sec)` that a quit signal interrupts: returns the unslept seconds
+/// (non-zero when interrupted), like `sleep(3)`.
+pub fn sleep(sec: u32) -> u32 {
+    let end = Instant::now() + Duration::from_secs(u64::from(sec));
+    loop {
+        let left = end.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return 0;
+        }
+        if must_quit() {
+            return u32::try_from(left.as_secs()).unwrap_or(u32::MAX).max(1);
+        }
+        let _ = wait_ready(&[], Some(left));
     }
 }
 
 /// `waitpid(-1, &status, options)`: reaped pid, `None` when nothing (more) to
 /// reap, `Err(errno)` on error.
-pub fn waitpid_any(nohang: bool) -> Result<Option<libc::pid_t>, i32> {
-    let mut status = 0;
-    // SAFETY: status is a valid out-pointer.
-    let pid = unsafe { libc::waitpid(-1, &mut status, if nohang { libc::WNOHANG } else { 0 }) };
-    match pid {
-        -1 => Err(errno()),
-        0 => Ok(None),
-        p => Ok(Some(p)),
-    }
-}
-
-/// `kill(pid, sig)`.
-pub fn kill(pid: libc::pid_t, sig: libc::c_int) -> Result<(), i32> {
-    // SAFETY: kill has no memory effects.
-    if unsafe { libc::kill(pid, sig) } == 0 {
-        Ok(())
+pub fn waitpid_any(nohang: bool) -> Result<Option<i32>, i32> {
+    let opts = if nohang {
+        WaitOptions::NOHANG
     } else {
-        Err(errno())
-    }
-}
-
-/// `pipe()` → (read end, write end).
-pub fn pipe() -> io::Result<(RawFd, RawFd)> {
-    let mut fds = [0 as RawFd; 2];
-    // SAFETY: fds has room for the two descriptors pipe writes.
-    if unsafe { libc::pipe(fds.as_mut_ptr()) } != 0 {
-        return Err(io::Error::last_os_error());
-    }
-    Ok((fds[0], fds[1]))
-}
-
-/// `close(fd)`.
-pub fn close(fd: RawFd) -> io::Result<()> {
-    // SAFETY: closing a descriptor owned by the caller.
-    if unsafe { libc::close(fd) } == 0 {
-        Ok(())
-    } else {
-        Err(io::Error::last_os_error())
-    }
-}
-
-/// `read(fd, buf)`.
-pub fn read(fd: RawFd, buf: &mut [u8]) -> io::Result<usize> {
-    // SAFETY: buf is valid for writes of buf.len() bytes.
-    let n = unsafe { libc::read(fd, buf.as_mut_ptr().cast(), buf.len()) };
-    usize::try_from(n).map_err(|_| io::Error::last_os_error())
-}
-
-/// `recv(fd, buf, MSG_PEEK)`: look at the next datagram without consuming it.
-pub fn peek(fd: RawFd, buf: &mut [u8]) -> io::Result<usize> {
-    // SAFETY: buf is valid for writes of buf.len() bytes.
-    let n = unsafe { libc::recv(fd, buf.as_mut_ptr().cast(), buf.len(), libc::MSG_PEEK) };
-    usize::try_from(n).map_err(|_| io::Error::last_os_error())
-}
-
-/// `write(fd, buf)`.
-pub fn write(fd: RawFd, buf: &[u8]) -> io::Result<usize> {
-    // SAFETY: buf is valid for reads of buf.len() bytes.
-    let n = unsafe { libc::write(fd, buf.as_ptr().cast(), buf.len()) };
-    usize::try_from(n).map_err(|_| io::Error::last_os_error())
-}
-
-/// `writev(fd, iov, n)`.
-///
-/// Callers must build every `iovec` from a slice that stays borrowed for the
-/// duration of this call (see `stream::write_data`).
-pub fn writev_iovec(fd: RawFd, iov: &[libc::iovec]) -> io::Result<usize> {
-    let cnt = libc::c_int::try_from(iov.len()).unwrap_or(libc::c_int::MAX);
-    // SAFETY: each iovec points to `iov_len` readable bytes of a live slice
-    // (caller contract above); writev only reads them.
-    let n = unsafe { libc::writev(fd, iov.as_ptr(), cnt) };
-    usize::try_from(n).map_err(|_| io::Error::last_os_error())
-}
-
-/// Non-blocking batch receive (`recvmmsg` with `MSG_DONTWAIT`): datagram `i`
-/// is stored at `data[slots[i].0 ..][.. slots[i].1]` (truncated to the slot
-/// size like `read`); `lens` receives the byte counts. Returns the number of
-/// datagrams received (0 when none were queued).
-pub fn recv_batch(
-    fd: RawFd,
-    data: &mut [u8],
-    slots: &[(usize, usize)],
-    hdrs: &mut Vec<libc::mmsghdr>,
-    iovs: &mut Vec<libc::iovec>,
-    lens: &mut Vec<usize>,
-) -> io::Result<usize> {
-    iovs.clear();
-    hdrs.clear();
-    lens.clear();
-    for &(off, len) in slots {
-        let Some(slot) = data.get_mut(off..off + len) else {
-            break;
-        };
-        iovs.push(libc::iovec {
-            iov_base: slot.as_mut_ptr().cast(),
-            iov_len: slot.len(),
-        });
-    }
-    if iovs.is_empty() {
-        return Ok(0);
-    }
-    for iov in iovs.iter_mut() {
-        // SAFETY: mmsghdr is plain data; all-zero is a valid empty header.
-        let mut h: libc::mmsghdr = unsafe { std::mem::zeroed() };
-        h.msg_hdr.msg_iov = iov;
-        h.msg_hdr.msg_iovlen = 1;
-        hdrs.push(h);
-    }
-    let vlen = u32::try_from(hdrs.len()).unwrap_or(u32::MAX);
-    // SAFETY: every header points to one iovec in `iovs`, which points into a
-    // distinct, live, writable region of `data`; both vectors are not touched
-    // until the call returns; no timeout pointer is passed.
-    let n = unsafe {
-        libc::recvmmsg(
-            fd,
-            hdrs.as_mut_ptr(),
-            vlen as _,
-            libc::MSG_DONTWAIT as _,
-            std::ptr::null_mut(),
-        )
+        WaitOptions::empty()
     };
-    if n < 0 {
-        let e = io::Error::last_os_error();
-        return match e.raw_os_error() {
-            Some(c) if c == libc::EAGAIN || c == libc::EWOULDBLOCK || c == libc::EINTR => Ok(0),
-            _ => Err(e),
-        };
+    match rustix::process::waitpid(None, opts) {
+        Ok(Some((pid, _))) => Ok(Some(pid.as_raw_nonzero().get())),
+        Ok(None) => Ok(None),
+        Err(e) => Err(e.raw_os_error()),
     }
-    let n = usize::try_from(n).unwrap_or(0);
-    lens.extend(hdrs.iter().take(n).map(|h| h.msg_len as usize));
-    Ok(n)
 }
 
-/// `alarm(sec)`.
-pub fn alarm(sec: u32) {
-    // SAFETY: alarm has no memory effects.
-    unsafe { libc::alarm(sec) };
+/// `kill(pid, SIGTERM)`.
+pub fn terminate(pid: i32) -> Result<(), i32> {
+    kill(pid, Signal::TERM)
 }
 
-/// `sleep(sec)`: returns the unslept seconds (non-zero when interrupted).
-pub fn sleep(sec: u32) -> u32 {
-    // SAFETY: sleep has no memory effects.
-    unsafe { libc::sleep(sec) }
+/// `kill(pid, SIGKILL)`.
+pub fn kill_hard(pid: i32) -> Result<(), i32> {
+    kill(pid, Signal::KILL)
+}
+
+fn kill(pid: i32, sig: Signal) -> Result<(), i32> {
+    let p = Pid::from_raw(pid).ok_or(EINVAL)?;
+    rustix::process::kill_process(p, sig).map_err(|e| e.raw_os_error())
 }
 
 /// `geteuid() == 0`.
 pub fn is_root() -> bool {
-    // SAFETY: geteuid cannot fail.
-    unsafe { libc::geteuid() == 0 }
+    rustix::process::geteuid().is_root()
+}
+
+/// Expected nice value after `nice(incr)` from `cur` (musl clamping).
+pub fn nice_target(cur: i32, incr: i32) -> i32 {
+    let p = if incr > -40 && incr < 40 {
+        cur + incr
+    } else {
+        incr
+    };
+    p.clamp(-20, 19)
+}
+
+/// `nice(incr)` with musl semantics (clamped, `EACCES` reported as `EPERM`).
+pub fn nice(incr: i32) -> Result<i32, i32> {
+    let cur = rustix::process::getpriority_process(None).map_err(|e| e.raw_os_error())?;
+    let target = nice_target(cur, incr);
+    match rustix::process::setpriority_process(None, target) {
+        Ok(()) => Ok(target),
+        Err(Errno::ACCESS) => Err(Errno::PERM.raw_os_error()),
+        Err(e) => Err(e.raw_os_error()),
+    }
 }
 
 /// `set_nice(val, log)`.
-pub fn set_nice(val: i32) -> Result<(), ()> {
+pub fn set_nice(val: i32) -> Result<(), i32> {
     if val == 0 {
         return Ok(());
     }
-    // SAFETY: errno location is thread-local and writable; nice has no memory effects.
-    unsafe {
-        *errno_location() = 0;
-        let r = libc::nice(val);
-        if r == -1 && errno() != 0 {
-            mperror!(errno(), "set_nice: nice");
-            return Err(());
-        }
+    if let Err(e) = nice(val) {
+        mperror!(e, "set_nice: nice");
+        return Err(e);
     }
     udpxy_core::tmlog!("Nice value incremented by {val}\n");
     Ok(())
 }
 
-#[cfg(any(target_env = "gnu", target_env = "musl"))]
-unsafe fn errno_location() -> *mut libc::c_int {
-    // SAFETY: __errno_location always returns the calling thread's errno.
-    unsafe { libc::__errno_location() }
+/// Environment marker of the re-executed daemon process.
+const DAEMON_ENV: &str = "UDPXY_INTERNAL_DAEMON";
+
+/// Path of the running executable for re-execution (`/proc/self/exe` keeps
+/// working even if the file was replaced on disk).
+pub fn self_exe(argv0: &str) -> std::path::PathBuf {
+    let proc_exe = std::path::Path::new("/proc/self/exe");
+    if proc_exe.exists() {
+        return proc_exe.to_path_buf();
+    }
+    std::env::current_exe().unwrap_or_else(|_| std::path::PathBuf::from(argv0))
 }
 
-/// `daemonize(0, log)`: double fork, new session, chdir `/`, umask 0, close
-/// stdio, ignore SIGHUP. Returns 0 in the surviving grandchild.
-pub fn daemonize() -> i32 {
-    match fork() {
-        Err(e) => {
-            mperror!(e.raw_os_error().unwrap_or(0), "daemonize: fork");
+/// `daemonize(0, log)`. The original forks twice; here the program starts
+/// itself again (same arguments, marker in the environment) and the first
+/// process exits 0. The new process detaches: new session, `chdir("/")`,
+/// `umask(0)`, standard streams on `/dev/null`, SIGHUP blocked. Returns 0 in
+/// the daemon.
+pub fn daemonize(args: &[std::ffi::OsString]) -> i32 {
+    use std::os::unix::process::CommandExt;
+    use std::process::{Command, Stdio};
+    if std::env::var_os(DAEMON_ENV).is_some() {
+        std::env::remove_var(DAEMON_ENV);
+        if let Err(e) = rustix::process::setsid() {
+            mperror!(e.raw_os_error(), "daemonize: setsid");
             return -1;
         }
-        Ok(Some(_)) => std::process::exit(0),
-        Ok(None) => {}
+        if let Err(e) = rustix::process::chdir("/") {
+            mperror!(e.raw_os_error(), "daemonize: chdir");
+            return -1;
+        }
+        rustix::process::umask(rustix::fs::Mode::empty());
+        return 0;
     }
-    // SAFETY: setsid/chdir/umask/close/signal are plain syscalls; "/" is a valid C string.
-    unsafe {
-        if libc::setsid() == -1 {
-            mperror!(errno(), "daemonize: setsid");
-            return -1;
-        }
-        if libc::chdir(c"/".as_ptr()) == -1 {
-            mperror!(errno(), "daemonize: chdir");
-            return -1;
-        }
-        libc::umask(0);
-        for fd in 0..3 {
-            if libc::close(fd) == -1 {
-                mperror!(errno(), "daemonize: close");
-                return -1;
-            }
-        }
-        if libc::signal(libc::SIGHUP, libc::SIG_IGN) == libc::SIG_ERR {
-            mperror!(errno(), "daemonize: signal");
-            return 2;
-        }
-    }
-    match fork() {
+    let argv0 = args.first().cloned().unwrap_or_default();
+    let mut cmd = Command::new(self_exe(&argv0.to_string_lossy()));
+    cmd.arg0(&argv0)
+        .args(args.iter().skip(1))
+        .env(DAEMON_ENV, "1")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    match cmd.spawn() {
+        Ok(_) => std::process::exit(0),
         Err(e) => {
-            mperror!(e.raw_os_error().unwrap_or(0), "daemonize: fork");
+            mperror!(errno_of(&e), "daemonize: fork");
             -1
         }
-        Ok(Some(_)) => std::process::exit(0),
-        Ok(None) => 0,
     }
 }
 
@@ -403,123 +349,75 @@ pub fn daemonize() -> i32 {
 pub const PIDFILE_DIR: &str = "/var/run";
 
 /// `set_pidfile`: `/var/run/<app><port>.pid` if the directory is writable.
-pub fn pidfile_path(app: &str, port: i32) -> Option<String> {
-    let dir = CString::new(PIDFILE_DIR).ok()?;
-    // SAFETY: dir is a valid NUL-terminated path.
-    if unsafe { libc::access(dir.as_ptr(), libc::W_OK) } == -1 {
-        return None;
-    }
-    Some(format!("{PIDFILE_DIR}/{app}{port}.pid"))
+pub fn pidfile_path(app: &str, port: i32) -> Result<String, i32> {
+    rustix::fs::access(PIDFILE_DIR, rustix::fs::Access::WRITE_OK).map_err(|e| e.raw_os_error())?;
+    Ok(format!("{PIDFILE_DIR}/{app}{port}.pid"))
 }
+
+/// The open, locked pidfile (held for the life of the process).
+static PIDFILE: OnceLock<OwnedFd> = OnceLock::new();
 
 /// `make_pidfile`: create, lock (`F_SETLK`), truncate and write the pid. The
 /// descriptor stays open for the life of the process to hold the lock.
 pub fn make_pidfile(path: &str, pid: u32) -> i32 {
-    let Ok(cpath) = CString::new(path) else {
-        return libc::EXIT_FAILURE;
+    use rustix::fs::{FlockOperation, Mode, OFlags};
+    let fd = match rustix::fs::open(
+        path,
+        OFlags::CREATE | OFlags::WRONLY | OFlags::NOCTTY | OFlags::CLOEXEC,
+        Mode::from_bits_truncate(0o644),
+    ) {
+        Ok(fd) => fd,
+        Err(e) => {
+            mperror!(e.raw_os_error(), "make_pidfile - open");
+            return 1;
+        }
     };
-    let mode = libc::S_IRUSR | libc::S_IWUSR | libc::S_IRGRP | libc::S_IROTH;
-    // SAFETY: cpath is a valid C string; the flock struct is fully initialized
-    // before use; the buffer passed to write is a live byte slice.
-    unsafe {
-        let fd = libc::open(
-            cpath.as_ptr(),
-            libc::O_CREAT | libc::O_WRONLY | libc::O_NOCTTY,
-            mode,
-        );
-        if fd == -1 {
-            mperror!(errno(), "make_pidfile - open");
-            return libc::EXIT_FAILURE;
+    if let Err(e) = rustix::fs::fcntl_lock(&fd, FlockOperation::NonBlockingLockExclusive) {
+        if e == Errno::ACCESS || e == Errno::AGAIN {
+            crate::eprint_raw(&format!(
+                "File [{path}] is locked (another instance of daemon must be running)\n"
+            ));
+            std::process::exit(1);
         }
-        let mut lck: libc::flock = std::mem::zeroed();
-        lck.l_type = libc::F_WRLCK as _;
-        lck.l_whence = libc::SEEK_SET as _;
-        lck.l_start = 0;
-        lck.l_len = 0;
-        if libc::fcntl(fd, libc::F_SETLK, &lck) != 0 {
-            let e = errno();
-            if e == libc::EACCES || e == libc::EAGAIN {
-                eprintln!("File [{path}] is locked (another instance of daemon must be running)");
-                std::process::exit(libc::EXIT_FAILURE);
-            }
-            mperror!(e, "wlock_file");
-            libc::close(fd);
-            return -1;
+        mperror!(e.raw_os_error(), "wlock_file");
+        return -1;
+    }
+    if let Err(e) = rustix::fs::ftruncate(&fd, 0) {
+        mperror!(e.raw_os_error(), "make_pidfile - ftruncate");
+        return -1;
+    }
+    let text = pid.to_string();
+    match rustix::io::write(&fd, text.as_bytes()) {
+        Ok(n) if n == text.len() => {}
+        Ok(_) => {
+            mperror!(0, "make_pidfile - write");
+            return 1;
         }
-        if libc::ftruncate(fd, 0) != 0 {
-            mperror!(errno(), "make_pidfile - ftruncate");
-            libc::close(fd);
-            return -1;
-        }
-        let text = pid.to_string();
-        let n = libc::write(fd, text.as_ptr().cast(), text.len());
-        if usize::try_from(n).ok() != Some(text.len()) {
-            mperror!(errno(), "make_pidfile - write");
-            libc::close(fd);
-            return libc::EXIT_FAILURE;
+        Err(e) => {
+            mperror!(e.raw_os_error(), "make_pidfile - write");
+            return 1;
         }
     }
+    let _ = PIDFILE.set(fd);
     0
 }
 
 /// `unlink(path)` with the original's error report.
 pub fn unlink_pidfile(path: &str) {
     if let Err(e) = std::fs::remove_file(path) {
-        mperror!(e.raw_os_error().unwrap_or(0), "unlink [{path}]");
+        mperror!(errno_of(&e), "unlink [{path}]");
     }
 }
 
 // ---- Linux capabilities (least privilege) --------------------------------
 
-const LINUX_CAPABILITY_VERSION_3: u32 = 0x2008_0522;
-/// `CAP_NET_BIND_SERVICE`.
-pub const CAP_NET_BIND_SERVICE: u32 = 10;
-/// `CAP_SYS_NICE`.
-pub const CAP_SYS_NICE: u32 = 23;
-
-#[repr(C)]
-struct CapHeader {
-    version: u32,
-    pid: libc::c_int,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-struct CapData {
-    effective: u32,
-    permitted: u32,
-    inheritable: u32,
-}
-
-fn capget() -> Option<[CapData; 2]> {
-    let mut h = CapHeader {
-        version: LINUX_CAPABILITY_VERSION_3,
-        pid: 0,
-    };
-    let mut d = [CapData::default(); 2];
-    // SAFETY: header and a two-element data array as required by version 3.
-    let rc = unsafe { libc::syscall(libc::SYS_capget, &mut h as *mut CapHeader, d.as_mut_ptr()) };
-    (rc == 0).then_some(d)
-}
-
-fn capset(d: &[CapData; 2]) -> bool {
-    let mut h = CapHeader {
-        version: LINUX_CAPABILITY_VERSION_3,
-        pid: 0,
-    };
-    // SAFETY: header and a two-element data array as required by version 3.
-    let rc = unsafe { libc::syscall(libc::SYS_capset, &mut h as *mut CapHeader, d.as_ptr()) };
-    rc == 0
-}
-
 /// Make `cap` effective if it is permitted (e.g. granted as file capability
 /// `cap_net_bind_service=p` to the non-root image user). No-op otherwise.
-pub fn raise_cap(cap: u32) {
-    let (idx, bit) = ((cap / 32) as usize, 1u32 << (cap % 32));
-    if let Some(mut d) = capget() {
-        if d[idx].permitted & bit != 0 && d[idx].effective & bit == 0 {
-            d[idx].effective |= bit;
-            let _ = capset(&d);
+pub fn raise_cap(cap: CapabilitySet) {
+    if let Ok(mut c) = rustix::thread::capabilities(None) {
+        if c.permitted.contains(cap) && !c.effective.contains(cap) {
+            c.effective |= cap;
+            let _ = rustix::thread::set_capabilities(None, c);
         }
     }
 }
@@ -527,23 +425,38 @@ pub fn raise_cap(cap: u32) {
 /// Drop every capability except `keep` (effective, permitted and inheritable)
 /// and set `PR_SET_NO_NEW_PRIVS`. Called once the listening socket exists:
 /// nothing later needs privileges, except `CAP_SYS_NICE` for a negative `-n`.
-pub fn drop_caps(keep: &[u32]) {
-    if let Some(mut d) = capget() {
-        for (i, slot) in d.iter_mut().enumerate() {
-            let mask = keep
-                .iter()
-                .filter(|&&c| (c / 32) as usize == i)
-                .fold(0u32, |m, &c| m | (1 << (c % 32)));
-            slot.effective &= mask;
-            slot.permitted &= mask;
-            slot.inheritable = 0;
-        }
-        if !capset(&d) {
-            mperror!(errno(), "drop_caps: capset");
+pub fn drop_caps(keep: CapabilitySet) {
+    if let Ok(mut c) = rustix::thread::capabilities(None) {
+        c.effective &= keep;
+        c.permitted &= keep;
+        c.inheritable = CapabilitySet::empty();
+        if let Err(e) = rustix::thread::set_capabilities(None, c) {
+            mperror!(e.raw_os_error(), "drop_caps: capset");
         }
     }
-    // SAFETY: prctl with constant integer arguments.
-    unsafe {
-        libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0);
+    let _ = rustix::thread::set_no_new_privs(true);
+}
+
+/// Raw descriptor number (for log messages).
+pub fn fdnum(fd: impl AsFd) -> i32 {
+    fd.as_fd().as_raw_fd()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nice_clamps_like_musl() {
+        assert_eq!(nice_target(0, 5), 5);
+        assert_eq!(nice_target(15, 10), 19);
+        assert_eq!(nice_target(0, -30), -20);
+        assert_eq!(nice_target(3, 100), 19);
+    }
+
+    #[test]
+    fn sigmask_bits() {
+        assert_eq!(sigmask(&[SIGHUP]), 1);
+        assert_eq!(sigmask(&[SIGTERM, SIGCHLD]), (1 << 14) | (1 << 16));
     }
 }

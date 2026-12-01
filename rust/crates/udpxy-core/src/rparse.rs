@@ -46,7 +46,9 @@ pub fn get_request(src: &[u8]) -> Result<Vec<u8>, i32> {
 }
 
 /// `EOVERFLOW` as returned by `parse_param`.
-pub const EOVERFLOW: i32 = libc::EOVERFLOW;
+pub const EOVERFLOW: i32 = 75;
+/// `EINVAL` (Linux).
+pub const EINVAL: i32 = 22;
 
 /// `parse_param`: split `[/]cmd[/param[?tail]]`.
 pub fn parse_param(s: &[u8]) -> Result<Request, i32> {
@@ -114,7 +116,7 @@ pub fn parse_udprelay(param: &str) -> Result<Relay, i32> {
     if let Some(at) = s.iter().position(|&c| c == b'@') {
         if at >= IPADDR_STR_SIZE || (modern && at == 0) {
             // modern: an empty SSM source is an error (LIKELY_ISSUES A3)
-            return Err(-libc::EINVAL);
+            return Err(-EINVAL);
         }
         src_addr = String::from_utf8_lossy(&s[..at]).into_owned();
         s = &s[at + 1..];
@@ -205,10 +207,7 @@ mod tests {
             assert_eq!(parse_udprelay("239.1.1.1:0"), Err(3));
             assert_eq!(parse_udprelay("239.1.1.1:65535"), Err(3));
             assert_eq!(parse_udprelay("239.1.1.1:65534").map(|r| r.port), Ok(65534));
-            assert_eq!(
-                parse_udprelay("1234567890123456@1.1.1.1:5"),
-                Err(-libc::EINVAL)
-            );
+            assert_eq!(parse_udprelay("1234567890123456@1.1.1.1:5"), Err(-EINVAL));
             assert_eq!(
                 parse_udprelay("239.100.100.1001:5").map(|r| r.mcast_addr),
                 Ok("239.100.100.100".into())
@@ -220,7 +219,7 @@ mod tests {
     fn udprelay_modern() {
         crate::compat::with_legacy(false, || {
             assert_eq!(parse_udprelay("239.1.1.1:65535").map(|r| r.port), Ok(65535));
-            assert_eq!(parse_udprelay("@239.1.1.1:5000"), Err(-libc::EINVAL));
+            assert_eq!(parse_udprelay("@239.1.1.1:5000"), Err(-EINVAL));
             assert_eq!(parse_udprelay("239.100.100.1001:5"), Err(1));
             assert_eq!(parse_udprelay("239.1.1.1:5000/").map(|r| r.port), Ok(5000));
         });

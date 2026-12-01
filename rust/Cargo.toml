@@ -6,7 +6,13 @@ members = ["crates/udpxy-core", "crates/udpxy-net", "crates/udpxy-app", "crates/
 version = "1.0.25"
 edition = "2021"
 license = "GPL-3.0-or-later"
-rust-version = "1.80"
+rust-version = "1.85"
+
+[workspace.dependencies]
+# Pure-Rust system calls (linux_raw backend: no C library involved).
+rustix = { version = "1.1", default-features = false, features = ["std", "net", "process", "event", "fs", "pipe", "thread", "system", "param", "time"] }
+# Raw system calls rustix does not wrap (recvmmsg, signalfd4, SO_RCVLOWAT, SIOCGIFADDR).
+syscalls = { version = "0.8", default-features = false, features = ["x86_64", "aarch64", "arm"] }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

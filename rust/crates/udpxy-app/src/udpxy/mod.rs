@@ -1,7 +1,7 @@
 //! `udpxy`: UDP-multicast-to-HTTP relay (`udpxy.c` main part).
 
 mod ctx;
-mod relay;
+pub(crate) mod relay;
 mod server;
 
 use crate::getopt::{Getopt, Opt};
@@ -16,6 +16,8 @@ pub struct Config {
     pub opt: UdpxyOpt,
     /// `g_app_info`, e.g. `udpxy 1.0-25.2 (prod) standard [Linux 6.1 x86_64]`.
     pub app_info: String,
+    /// Executable started for each relay process.
+    pub exe: std::path::PathBuf,
 }
 
 pub(crate) const OPTMASK: &str = "TvSa:l:p:m:c:B:n:R:H:M:";
@@ -73,14 +75,15 @@ pub fn main(args: &[OsString]) -> i32 {
     log::reset_pidstr(Some("S"));
     let (uopt, ftr_ok) = UdpxyOpt::from_env();
     let mut rc = if ftr_ok { 0 } else { -1 };
-    let mut cfg = Config {
-        opt: uopt,
-        app_info,
-    };
     let argv0 = args
         .first()
         .map(|a| a.to_string_lossy().into_owned())
         .unwrap_or_default();
+    let mut cfg = Config {
+        opt: uopt,
+        app_info,
+        exe: sys::self_exe(&argv0),
+    };
 
     let mut port: i32 = -1;
     let mut custom_log = false;
@@ -224,11 +227,11 @@ pub fn main(args: &[OsString]) -> i32 {
         return rc;
     }
 
-    log::openlog(c"udpxy");
+    log::openlog("udpxy");
     let mut pidfile: Option<String> = None;
     rc = run(
         &cfg,
-        args.len(),
+        args,
         port,
         no_daemon,
         custom_log,
@@ -252,7 +255,7 @@ pub fn main(args: &[OsString]) -> i32 {
 )]
 fn run(
     cfg: &Config,
-    argc: usize,
+    args: &[OsString],
     port: i32,
     no_daemon: bool,
     custom_log: bool,
@@ -261,7 +264,7 @@ fn run(
     argv0: &str,
     pidfile: &mut Option<String>,
 ) -> i32 {
-    if argc < 2 || port <= 0 {
+    if args.len() < 2 || port <= 0 {
         usage(argv0, cfg);
         return 1;
     }
@@ -275,59 +278,50 @@ fn run(
             log::Sink::Null
         });
     }
+    let mut daemon = false;
     if sys::is_root() {
         if !no_daemon {
             if log::is_stderr() {
                 eprint_raw("Logfile must be specified to run in verbose mode in background\n");
                 return 1;
             }
-            if sys::daemonize() != 0 {
+            if sys::daemonize(args) != 0 {
                 return 3;
             }
+            daemon = true;
         }
         match sys::pidfile_path("udpxy", port) {
-            Some(p) => {
+            Ok(p) => {
                 *pidfile = Some(p.clone());
                 let r = sys::make_pidfile(&p, std::process::id());
                 if r != 0 {
                     return r;
                 }
             }
-            None => {
-                mperror!(sys::errno(), "set_pidfile");
+            Err(e) => {
+                mperror!(e, "set_pidfile");
                 return 3;
             }
         }
     }
-    let quit_ok = [libc::SIGTERM, libc::SIGQUIT, libc::SIGINT]
-        .iter()
-        .all(|&s| sys::set_handler(s, sys::Handler::Quit).is_ok());
-    if !quit_ok {
+    // Signals are blocked and read from a signalfd in the server loop
+    // (SIGPIPE is ignored by the Rust runtime; a daemon ignores SIGHUP).
+    let mut signals = vec![sys::SIGTERM, sys::SIGQUIT, sys::SIGINT, sys::SIGCHLD];
+    if daemon {
+        signals.push(sys::SIGHUP);
+    }
+    if let Err(e) = sys::init_signals(&signals) {
         eprint_raw(&format!(
             "sigaction-quit: {}\n",
-            udpxy_core::cstr::strerror(sys::errno())
+            udpxy_core::cstr::strerror(sys::errno_of(&e))
         ));
         return 3;
     }
-    if sys::set_handler(libc::SIGPIPE, sys::Handler::Ignore).is_err() {
-        eprint_raw(&format!(
-            "sigaction-ignore: {}\n",
-            udpxy_core::cstr::strerror(sys::errno())
-        ));
-        return 3;
-    }
-    if sys::set_handler(libc::SIGCHLD, sys::Handler::Child).is_err() {
-        eprint_raw(&format!(
-            "sigaction-sigchld: {}\n",
-            udpxy_core::cstr::strerror(sys::errno())
-        ));
-        return 3;
-    }
-    log::syslog(libc::LOG_NOTICE, &format!("{} is starting\n", cfg.app_info));
+    log::syslog(log::LOG_NOTICE, &format!("{} is starting\n", cfg.app_info));
     let port16 = u16::try_from(port).unwrap_or(0);
     let rc = server::srv_loop(cfg, ipaddr, port16, mcast_addr);
     log::syslog(
-        libc::LOG_NOTICE,
+        log::LOG_NOTICE,
         &format!("{} is exiting with rc=[{rc}]\n", cfg.app_info),
     );
     udpxy_core::tmlog!("udpxy is exiting with rc=[{rc}]\n");

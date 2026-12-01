@@ -4,15 +4,16 @@
 use super::ctx::ServerCtx;
 use super::{relay, Config};
 use crate::stream::no_fault;
-use crate::sys::{self, Select, SigSet};
-use socket2::Socket;
+use crate::sys::{self, Wait, EAGAIN, EINTR};
+use rustix::fd::{AsFd, AsRawFd, BorrowedFd, RawFd};
+use rustix::io::Errno;
+use rustix::thread::CapabilitySet;
 use std::net::Ipv4Addr;
-use std::os::fd::{AsRawFd, RawFd};
 use std::time::{Duration, Instant};
 use udpxy_core::statuspage::{self, Page, ServerInfo};
 use udpxy_core::{compat, http, rparse};
 use udpxy_core::{cstr, ctime, log, mperror, tmlog};
-use udpxy_net::sock;
+use udpxy_net::sock::{self, Socket};
 
 /// Size of the accepted-socket queue (`LQ_BACKLOG`).
 const MAX_NASOCK: usize = 16;
@@ -49,7 +50,7 @@ pub fn srv_loop(cfg: &Config, ipaddr: &str, port: u16, mcast_addr: &str) -> i32 
     let o = &cfg.opt;
     tmlog!("Server is starting up, max clients = [{}]\n", o.max_clients);
     let Some(mcast_inaddr) = cstr::inet_aton(mcast_addr) else {
-        mperror!(sys::errno(), "srv_loop: inet_aton");
+        mperror!(sys::EINVAL, "srv_loop: inet_aton");
         return 3;
     };
     let laddr = if ipaddr.is_empty() { "0.0.0.0" } else { ipaddr };
@@ -64,7 +65,7 @@ pub fn srv_loop(cfg: &Config, ipaddr: &str, port: u16, mcast_addr: &str) -> i32 
 
     if port < 1024 {
         // Non-root image user: use the file capability only for this bind.
-        sys::raise_cap(sys::CAP_NET_BIND_SERVICE);
+        sys::raise_cap(CapabilitySet::NET_BIND_SERVICE);
     }
     let lsock = match sock::setup_listener(ipaddr, port, o.lq_backlog) {
         Ok(s) => s,
@@ -75,48 +76,54 @@ pub fn srv_loop(cfg: &Config, ipaddr: &str, port: u16, mcast_addr: &str) -> i32 
     };
     // Least privilege from here on (hardening; no effect for unprivileged users).
     sys::drop_caps(if o.nice_incr < 0 {
-        &[sys::CAP_SYS_NICE]
+        CapabilitySet::SYS_NICE
     } else {
-        &[]
+        CapabilitySet::empty()
     });
 
-    let bset = SigSet::of(&[libc::SIGINT, libc::SIGQUIT, libc::SIGCHLD, libc::SIGTERM]);
-    let oset = match sys::sigprocmask(libc::SIG_BLOCK, &bset) {
-        Ok(s) => s,
-        Err(_) => SigSet::of(&[]),
-    };
-    tmlog!("Entering server loop [pselect(2)]\n");
+    tmlog!("Entering server loop [poll(2)]\n");
 
     let mut asock: Vec<Accepted> = Vec::with_capacity(MAX_NASOCK);
     let mut rc = 0;
     let lfd = lsock.as_raw_fd();
+    let pfd = ctx.pipe_r.as_ref().map_or(-1, AsRawFd::as_raw_fd);
     loop {
-        let mut fds: Vec<RawFd> = Vec::with_capacity(2 + asock.len());
-        fds.push(lfd);
-        fds.push(ctx.cpipe[0]);
-        fds.extend(asock.iter().map(|a| a.sock.as_raw_fd()));
-        let tmout = (!asock.is_empty() && o.ssel_tmout > 0).then_some(o.ssel_tmout);
-        let res = sys::pselect_read(&fds, tmout, &oset);
+        let tmout = (!asock.is_empty() && o.ssel_tmout > 0)
+            .then(|| Duration::from_secs(u64::try_from(o.ssel_tmout).unwrap_or(0)));
+        let (res, ready_fds) = {
+            let mut fds: Vec<BorrowedFd<'_>> = Vec::with_capacity(2 + asock.len());
+            fds.push(lsock.as_fd());
+            if let Some(r) = ctx.pipe_r.as_ref() {
+                fds.push(r.as_fd());
+            }
+            fds.extend(asock.iter().map(|a| a.sock.as_fd()));
+            let w = sys::wait_ready(&fds, tmout);
+            let r: Vec<RawFd> = match &w {
+                Wait::Ready(idx) => idx.iter().map(|&i| fds[i].as_raw_fd()).collect(),
+                _ => Vec::new(),
+            };
+            (w, r)
+        };
         if sys::must_quit() {
             tmlog!("Must quit now\n");
             rc = 0;
             break;
         }
         wait_children(&mut ctx, true);
-        let ready = match res {
-            Select::Interrupted => continue,
-            Select::Error(e) => {
-                mperror!(e, "srv_loop: pselect");
+        let ready: Vec<RawFd> = match res {
+            Wait::Signal => continue,
+            Wait::Error(e) => {
+                mperror!(e, "srv_loop: poll");
                 break;
             }
-            Select::Timeout => {
+            Wait::Timeout => {
                 tmout_requests(cfg, &mut asock);
                 continue;
             }
-            Select::Ready(r) => r,
+            Wait::Ready(_) => ready_fds,
         };
         let mut nrdy = ready.len();
-        if ready.contains(&ctx.cpipe[0]) {
+        if ready.contains(&pfd) {
             ctx.tpstat_read();
             nrdy -= 1;
             if nrdy == 0 {
@@ -125,7 +132,7 @@ pub fn srv_loop(cfg: &Config, ipaddr: &str, port: u16, mcast_addr: &str) -> i32 
         }
         let lready = ready.contains(&lfd);
         if !asock.is_empty() && nrdy > usize::from(lready) {
-            process_requests(cfg, &mut asock, &ready, &mut ctx, &lsock);
+            process_requests(cfg, &mut asock, &ready, &mut ctx);
         }
         if lready {
             if asock.len() >= MAX_NASOCK {
@@ -139,9 +146,8 @@ pub fn srv_loop(cfg: &Config, ipaddr: &str, port: u16, mcast_addr: &str) -> i32 
             }
         }
     }
-    tmlog!("Exited server loop [pselect(2)]\n");
+    tmlog!("Exited server loop [poll(2)]\n");
     drop(asock);
-    sys::sigsetmask(&oset);
     wait_children(&mut ctx, true);
     stop_all_clients(&mut ctx);
     drop(lsock);
@@ -163,7 +169,7 @@ pub fn wait_children(ctx: &mut ServerCtx, nohang: bool) {
             }
             Ok(None) => break,
             Err(e) => {
-                if e != libc::ECHILD {
+                if e != Errno::CHILD.raw_os_error() {
                     mperror!(e, "wait_children: waitpid");
                 }
                 break;
@@ -175,7 +181,7 @@ pub fn wait_children(ctx: &mut ServerCtx, nohang: bool) {
 /// Grace period for relays to exit after SIGQUIT before they are killed.
 const STOP_GRACE: Duration = Duration::from_secs(2);
 
-/// Stop every relay and reap it: SIGQUIT, wait up to [`STOP_GRACE`], then
+/// Stop every relay and reap it: SIGTERM, wait up to [`STOP_GRACE`], then
 /// SIGKILL. Unlike C's `wait_all` (which returns at once when no SIGCHLD is
 /// pending, LIKELY_ISSUES B12), the client table is accurate afterwards and no
 /// zombies remain.
@@ -192,7 +198,7 @@ pub fn stop_all_clients(ctx: &mut ServerCtx) {
             }
             Ok(None) => {}
             Err(e) => {
-                if e != libc::ECHILD {
+                if e != Errno::CHILD.raw_os_error() {
                     mperror!(e, "stop_all_clients: waitpid");
                 }
                 // Nothing left to reap: forget stale entries.
@@ -209,7 +215,7 @@ pub fn stop_all_clients(ctx: &mut ServerCtx) {
         if !killed && Instant::now() >= deadline {
             for c in &ctx.cl {
                 if c.pid > 0 {
-                    let _ = sys::kill(c.pid, libc::SIGKILL);
+                    let _ = sys::kill_hard(c.pid);
                 }
             }
             killed = true;
@@ -220,12 +226,13 @@ pub fn stop_all_clients(ctx: &mut ServerCtx) {
     sys::CHILD_EXIT.store(false, std::sync::atomic::Ordering::SeqCst);
 }
 
-/// `terminate_all_clients`: SIGQUIT every relay.
+/// `terminate_all_clients`: SIGTERM every relay (C: SIGQUIT; the relay
+/// handles both the same way).
 pub fn terminate_all_clients(ctx: &ServerCtx) {
     for c in &ctx.cl {
         if c.pid > 0 {
-            if let Err(e) = sys::kill(c.pid, libc::SIGQUIT) {
-                if e != libc::ESRCH {
+            if let Err(e) = sys::terminate(c.pid) {
+                if e != Errno::SRCH.raw_os_error() {
                     mperror!(e, "terminate - kill");
                 }
             }
@@ -237,30 +244,28 @@ fn accept_requests(cfg: &Config, lsock: &Socket, asock: &mut Vec<Accepted>) {
     let nmax = MAX_NASOCK - asock.len();
     let mut naccepted = 0;
     while naccepted < nmax {
-        let (s, _) = match lsock.accept() {
+        // non-blocking and close-on-exec (relay processes never see it)
+        let s = match sock::accept(lsock) {
             Ok(x) => x,
             Err(e) => {
-                let c = e.raw_os_error().unwrap_or(0);
-                if c == libc::EWOULDBLOCK || c == libc::EAGAIN {
+                let c = sys::errno_of(&e);
+                if c == EAGAIN {
                     break;
                 }
-                if c == libc::ECONNABORTED || c == libc::ECONNRESET || c == libc::EPROTO {
+                if [Errno::CONNABORTED, Errno::CONNRESET, Errno::PROTO]
+                    .iter()
+                    .any(|x| x.raw_os_error() == c)
+                {
                     continue;
                 }
                 mperror!(c, "accept_requests: accept");
                 break;
             }
         };
-        let fd = s.as_raw_fd();
-        if sock::set_nblock(fd, true).is_err() {
-            continue;
-        }
         if cfg.opt.rcv_lwmark > 0 {
-            if let Err(e) =
-                sock::setsockopt_int(fd, libc::SOL_SOCKET, libc::SO_RCVLOWAT, cfg.opt.rcv_lwmark)
-            {
+            if let Err(e) = sock::set_rcvlowat(&s, cfg.opt.rcv_lwmark) {
                 mperror!(
-                    e.raw_os_error().unwrap_or(0),
+                    sys::errno_of(&e),
                     "accept_requests: setsockopt SO_RCVLOWAT [{}]",
                     cfg.opt.rcv_lwmark
                 );
@@ -268,11 +273,8 @@ fn accept_requests(cfg: &Config, lsock: &Socket, asock: &mut Vec<Accepted>) {
             }
         }
         if cfg.opt.tcp_nodelay {
-            if let Err(e) = s.set_tcp_nodelay(true) {
-                mperror!(
-                    e.raw_os_error().unwrap_or(0),
-                    "accept_requests setsockopt TCP_NODELAY"
-                );
+            if let Err(e) = sock::set_nodelay(&s) {
+                mperror!(sys::errno_of(&e), "accept_requests setsockopt TCP_NODELAY");
             }
         }
         asock.push(Accepted {
@@ -291,32 +293,21 @@ fn tmout_requests(cfg: &Config, asock: &mut Vec<Accepted>) {
     asock.retain(|a| !a.timed_out(cfg.opt.ssel_tmout));
 }
 
-fn process_requests(
-    cfg: &Config,
-    asock: &mut Vec<Accepted>,
-    ready: &[RawFd],
-    ctx: &mut ServerCtx,
-    lsock: &Socket,
-) {
-    let mut pending: Vec<Option<Accepted>> = std::mem::take(asock).into_iter().map(Some).collect();
-    for i in 0..pending.len() {
-        let Some(a) = pending[i].take() else { continue };
-        let fd = a.sock.as_raw_fd();
-        if !ready.contains(&fd) {
-            if a.timed_out(cfg.opt.ssel_tmout) {
-                continue; // timed out: dropped (closed)
-            }
-            asock.push(a);
+fn process_requests(cfg: &Config, asock: &mut Vec<Accepted>, ready: &[RawFd], ctx: &mut ServerCtx) {
+    for mut a in std::mem::take(asock) {
+        if !ready.contains(&a.sock.as_raw_fd()) {
+            if !a.timed_out(cfg.opt.ssel_tmout) {
+                asock.push(a);
+            } // else timed out: dropped (closed)
             continue;
         }
-        let mut a = a;
         match read_command(&mut a, ctx) {
             ReadCmd::Pending => {
                 if !a.timed_out(cfg.opt.ssel_tmout) {
                     asock.push(a);
                 } else if compat::modern() && !a.buf.is_empty() {
                     send_raw(
-                        a.sock.as_raw_fd(),
+                        &a.sock,
                         &http::error_response(408, "request incomplete", &[], false),
                     );
                 }
@@ -325,22 +316,8 @@ fn process_requests(
             ReadCmd::Done(rc) if rc != 0 => continue,
             ReadCmd::Done(_) => {}
         }
-        {
-            // Connections of other clients that are still open here; a relay
-            // child closes its copies of them (LIKELY_ISSUES B17, hardened).
-            let others: Vec<RawFd> = asock
-                .iter()
-                .map(|o| o.sock.as_raw_fd())
-                .chain(
-                    pending[i + 1..]
-                        .iter()
-                        .flatten()
-                        .map(|o| o.sock.as_raw_fd()),
-                )
-                .collect();
-            let _ = process_command(cfg, &a.sock, ctx, lsock, &others);
-        }
-        // served: the socket is closed here (the relay child keeps its copy)
+        let _ = process_command(cfg, &a.sock, ctx);
+        // served: the socket is closed here (the relay process has its own)
     }
 }
 
@@ -353,11 +330,11 @@ fn process_requests(
 fn read_command(a: &mut Accepted, ctx: &mut ServerCtx) -> ReadCmd {
     let mut chunk = [0u8; rparse::DBUF_SZ];
     let room = rparse::DBUF_SZ - a.buf.len().min(rparse::DBUF_SZ);
-    let n = match sys::read(a.sock.as_raw_fd(), &mut chunk[..room]) {
+    let n = match rustix::io::read(&a.sock, &mut chunk[..room]) {
         Ok(n) => n,
         Err(e) => {
-            let c = e.raw_os_error().unwrap_or(0);
-            if c == libc::EAGAIN || c == libc::EINTR {
+            let c = e.raw_os_error();
+            if c == EAGAIN || c == EINTR {
                 return ReadCmd::Pending;
             }
             if !no_fault(c) {
@@ -401,7 +378,7 @@ fn read_command(a: &mut Accepted, ctx: &mut ServerCtx) -> ReadCmd {
 /// connection is drained before the answer), parse the request line strictly
 /// at the start, and answer every error.
 fn read_command_modern(a: &mut Accepted, ctx: &mut ServerCtx, eof: bool) -> ReadCmd {
-    let fd = a.sock.as_raw_fd();
+    let fd = a.sock.as_fd();
     let complete = http::headers_end(&a.buf).is_some() || eof || a.buf.len() >= http::MAX_REQUEST;
     if !complete {
         return ReadCmd::Pending;
@@ -458,14 +435,15 @@ fn read_command_modern(a: &mut Accepted, ctx: &mut ServerCtx, eof: bool) -> Read
 }
 
 /// Send a complete response (blocking, all bytes); errors are only logged.
-fn send_raw(fd: RawFd, msg: &str) {
+fn send_raw(fd: impl AsFd, msg: &str) {
+    let fd = fd.as_fd();
     let _ = sock::set_nblock(fd, false);
     let mut b = msg.as_bytes();
     while !b.is_empty() {
         match send(fd, b) {
             Ok(0) => break,
             Ok(n) => b = &b[n..],
-            Err(c) if c == libc::EINTR => continue,
+            Err(c) if c == EINTR => continue,
             Err(c) => {
                 if !no_fault(c) {
                     mperror!(c, "send_raw: send");
@@ -480,7 +458,7 @@ fn send_raw(fd: RawFd, msg: &str) {
 /// `HTTP/1.1 <legacy_code> <legacy_reason>` head in legacy mode.
 pub fn send_error(
     cfg: &Config,
-    fd: RawFd,
+    fd: impl AsFd,
     code: u16,
     detail: &str,
     legacy: (u16, &str),
@@ -522,7 +500,7 @@ pub fn stream_head(cfg: &Config) -> String {
 }
 
 /// `200 OK` for a stream (legacy: the original's head).
-pub fn send_stream_ok(cfg: &Config, fd: RawFd) -> i32 {
+pub fn send_stream_ok(cfg: &Config, fd: impl AsFd) -> i32 {
     if compat::legacy() {
         return send_http_response(cfg, fd, 200, "OK");
     }
@@ -539,7 +517,8 @@ pub fn send_stream_ok(cfg: &Config, fd: RawFd) -> i32 {
 }
 
 /// `send_http_response`.
-pub fn send_http_response(cfg: &Config, fd: RawFd, code: u16, reason: &str) -> i32 {
+pub fn send_http_response(cfg: &Config, fd: impl AsFd, code: u16, reason: &str) -> i32 {
+    let fd = fd.as_fd();
     let msg = if code == 200 && !cfg.opt.h200_ftr.is_empty() {
         format!(
             "HTTP/1.1 {code} {reason}\r\nServer: {}\r\n{}\r\n{}\r\n\r\n",
@@ -553,7 +532,10 @@ pub fn send_http_response(cfg: &Config, fd: RawFd, code: u16, reason: &str) -> i
     };
     match send(fd, msg.as_bytes()) {
         Ok(_) => {
-            tmlog!("Sent HTTP response code=[{code}], reason=[{reason}] to socket=[{fd}]\n{msg}\n");
+            tmlog!(
+                "Sent HTTP response code=[{code}], reason=[{reason}] to socket=[{}]\n{msg}\n",
+                fd.as_raw_fd()
+            );
             0
         }
         Err(c) => {
@@ -565,12 +547,10 @@ pub fn send_http_response(cfg: &Config, fd: RawFd, code: u16, reason: &str) -> i
     }
 }
 
-/// `send(fd, buf, len, 0)` once (no retry, like C).
-fn send(fd: RawFd, buf: &[u8]) -> Result<usize, i32> {
-    // SAFETY: buf is valid for buf.len() bytes; MSG_NOSIGNAL is not used because
-    // SIGPIPE is ignored process-wide, exactly like the original.
-    let n = unsafe { libc::send(fd, buf.as_ptr().cast(), buf.len(), 0) };
-    usize::try_from(n).map_err(|_| sys::errno())
+/// `send(fd, buf, len, MSG_NOSIGNAL)` once (no retry, like C, where SIGPIPE
+/// is ignored process-wide).
+fn send(fd: impl AsFd, buf: &[u8]) -> Result<usize, i32> {
+    rustix::net::send(fd, buf, rustix::net::SendFlags::NOSIGNAL).map_err(|e| e.raw_os_error())
 }
 
 fn report_status(s: &Socket, ctx: &ServerCtx, page: Page, head_only: bool) -> i32 {
@@ -588,7 +568,7 @@ fn report_status(s: &Socket, ctx: &ServerCtx, page: Page, head_only: bool) -> i3
         clients: &clients,
         now: &now,
     };
-    let fd = s.as_raw_fd();
+    let fd = s.as_fd();
     if compat::modern() {
         let html = statuspage::render_html(&info, page);
         let mut msg = http::response_head(
@@ -610,7 +590,7 @@ fn report_status(s: &Socket, ctx: &ServerCtx, page: Page, head_only: bool) -> i3
     let _ = sock::set_nblock(fd, false);
     let mut rc = 0;
     if let Err(c) = send(fd, body.as_bytes()) {
-        if c != libc::EINTR {
+        if c != EINTR {
             mperror!(c, "report_status: send");
             rc = 3;
         }
@@ -619,19 +599,13 @@ fn report_status(s: &Socket, ctx: &ServerCtx, page: Page, head_only: bool) -> i3
     rc
 }
 
-fn process_command(
-    cfg: &Config,
-    s: &Socket,
-    ctx: &mut ServerCtx,
-    lsock: &Socket,
-    others: &[RawFd],
-) -> i32 {
-    let fd = s.as_raw_fd();
+fn process_command(cfg: &Config, s: &Socket, ctx: &mut ServerCtx) -> i32 {
+    let fd = s.as_fd();
     let head = ctx.head_only && compat::modern();
     match ctx.rq.cmd.as_str() {
         "udp" | "rtp" => {
             if ctx.clfree > 0 {
-                udp_relay(cfg, s, ctx, lsock, others)
+                udp_relay(cfg, s, ctx)
             } else {
                 send_error(
                     cfg,
@@ -673,15 +647,9 @@ fn process_command(
     }
 }
 
-/// `udp_relay`: validate the address, fork, and run the relay in the child.
-fn udp_relay(
-    cfg: &Config,
-    s: &Socket,
-    ctx: &mut ServerCtx,
-    lsock: &Socket,
-    others: &[RawFd],
-) -> i32 {
-    let fd = s.as_raw_fd();
+/// `udp_relay`: validate the address and start the relay process.
+fn udp_relay(cfg: &Config, s: &Socket, ctx: &mut ServerCtx) -> i32 {
+    let fd = s.as_fd();
     let head = ctx.head_only && compat::modern();
     let parsed = match rparse::parse_udprelay(&ctx.rq.param) {
         Ok(r) => r,
@@ -749,21 +717,30 @@ fn udp_relay(
         return 0;
     }
 
-    let pid = match sys::fork() {
-        Ok(None) => {
-            // child: never returns. Unlike C, it closes its copies of the other
-            // clients' connections (LIKELY_ISSUES B17).
-            for &fd in others {
-                let _ = sys::close(fd);
-            }
-            relay::run_child(cfg, s, ctx, lsock.as_raw_fd(), group, parsed.port, src)
-        }
-        Ok(Some(pid)) => pid,
+    let o = &cfg.opt;
+    let params = relay::Params {
+        rtp: ctx.rq.cmd == "rtp",
+        group,
+        port: parsed.port,
+        src,
+        ifaddr: ctx.mcast_inaddr,
+        log: !log::is_null(),
+        verbose: o.is_verbose,
+        tpstat: o.cl_tpstat,
+        rbuf_len: o.rbuf_len,
+        rbuf_msgs: o.rbuf_msgs,
+        dhold_tmout: o.dhold_tmout,
+        nice_incr: o.nice_incr,
+        nice_from: rustix::process::getpriority_process(None).unwrap_or(0),
+        mcast_refresh: o.mcast_refresh,
+        footer: o.h200_ftr.clone(),
+    };
+    let pid = match relay::spawn(cfg, s, ctx.pipe_w.as_ref(), &params) {
+        Ok(pid) => pid,
         Err(e) => {
-            // C treats fork() == -1 like a parent with pid -1.
-            // C registers a client with pid -1 here and leaks the slot;
-            // answer the request instead (hardening).
-            mperror!(e.raw_os_error().unwrap_or(0), "udp_relay: fork");
+            // C registers a client with pid -1 when fork() fails and leaks the
+            // slot; answer the request instead (hardening).
+            mperror!(sys::errno_of(&e), "udp_relay: fork");
             send_error(
                 cfg,
                 fd,

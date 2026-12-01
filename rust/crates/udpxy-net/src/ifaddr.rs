@@ -1,42 +1,22 @@
 //! Interface lookup (`ifaddr.c`): `get_ipv4_address`, `get_addrport`.
 
-use std::ffi::CStr;
 use std::net::Ipv4Addr;
 use udpxy_core::cstr;
 
 /// Size of the C address buffers (`IPADDR_STR_SIZE`).
 const IPADDR_STR_SIZE: usize = 16;
 
-/// First IPv4 address of the interface `name` (`if2addr`).
+/// IPv4 address of the interface `name` (`if2addr`), via `SIOCGIFADDR`.
 pub fn if2addr(name: &str) -> Option<Ipv4Addr> {
-    let mut head: *mut libc::ifaddrs = std::ptr::null_mut();
-    // SAFETY: getifaddrs allocates a list and stores its head in `head`; it is
-    // released with freeifaddrs below and not used afterwards.
-    if unsafe { libc::getifaddrs(&mut head) } != 0 {
-        return None;
-    }
-    let mut found = None;
-    let mut cur = head;
-    while !cur.is_null() {
-        // SAFETY: `cur` is a node of the list returned by getifaddrs (non-null,
-        // valid until freeifaddrs); ifa_name is a NUL-terminated string and
-        // ifa_addr, when non-null, points to a sockaddr of family sa_family.
-        unsafe {
-            let ifa = &*cur;
-            if !ifa.ifa_addr.is_null()
-                && i32::from((*ifa.ifa_addr).sa_family) == libc::AF_INET
-                && CStr::from_ptr(ifa.ifa_name).to_bytes() == name.as_bytes()
-            {
-                let sin = &*(ifa.ifa_addr as *const libc::sockaddr_in);
-                found = Some(Ipv4Addr::from(u32::from_be(sin.sin_addr.s_addr)));
-                break;
-            }
-            cur = ifa.ifa_next;
-        }
-    }
-    // SAFETY: head came from a successful getifaddrs and is freed exactly once.
-    unsafe { libc::freeifaddrs(head) };
-    found
+    use rustix::fd::AsFd;
+    let s = rustix::net::socket_with(
+        rustix::net::AddressFamily::INET,
+        rustix::net::SocketType::DGRAM,
+        rustix::net::SocketFlags::CLOEXEC,
+        None,
+    )
+    .ok()?;
+    crate::raw::ifaddr_v4(s.as_fd(), name)
 }
 
 /// `get_ipv4_address`: an address as given (if `inet_aton` accepts it) or the

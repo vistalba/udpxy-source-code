@@ -1,6 +1,7 @@
 //! Local-time helpers with C semantics (`localtime_r`, `mktime`, `asctime`,
 //! `strftime`) and the original's `a2time` timespec parser.
 
+use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// C `time(NULL)`.
@@ -22,37 +23,98 @@ pub fn now_tv() -> (i64, u32) {
     }
 }
 
-/// C `localtime_r`.
-pub fn localtime(t: i64) -> Option<libc::tm> {
-    let tt = libc::time_t::try_from(t).ok()?;
-    // SAFETY: an all-zero `tm` is a valid value (plain integers and a nullable
-    // pointer); localtime_r only writes into the provided struct.
-    unsafe {
-        let mut tm: libc::tm = std::mem::zeroed();
-        if libc::localtime_r(&tt, &mut tm).is_null() {
-            None
-        } else {
-            Some(tm)
-        }
+/// Broken-down local time (the fields of C `struct tm` udpxy needs).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Tm {
+    pub year: i64,
+    /// 0..=11
+    pub mon: i64,
+    pub mday: i64,
+    pub hour: i64,
+    pub min: i64,
+    pub sec: i64,
+    /// 0 = Sunday
+    pub wday: i64,
+    /// UTC offset in seconds.
+    pub offset: i64,
+}
+
+/// The local time zone: `TZ`, else `/etc/localtime`, else UTC (pure Rust, tz-rs).
+fn zone() -> Option<&'static tz::TimeZone> {
+    static ZONE: OnceLock<Option<tz::TimeZone>> = OnceLock::new();
+    ZONE.get_or_init(|| tz::TimeZone::local().ok()).as_ref()
+}
+
+/// UTC offset (seconds) and zone abbreviation in effect at `t`.
+fn local_type(t: i64) -> (i64, String) {
+    match zone().and_then(|z| z.find_local_time_type(t).ok()) {
+        Some(lt) => (
+            i64::from(lt.ut_offset()),
+            lt.time_zone_designation().to_owned(),
+        ),
+        None => (0, "UTC".to_owned()),
     }
 }
 
-/// C `mktime`; `-1` on error like C.
-pub fn mktime(tm: &mut libc::tm) -> i64 {
-    // SAFETY: `tm` is a valid, exclusively borrowed struct; mktime normalizes it in place.
-    crate::cstr::widen(unsafe { libc::mktime(tm) })
+/// Days since 1970-01-01 for a proleptic Gregorian date (month 1..=12).
+fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = (m + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
 }
 
-/// C `strftime` into a String (empty on failure).
-pub fn strftime(fmt: &str, tm: &libc::tm) -> String {
-    let Ok(cfmt) = std::ffi::CString::new(fmt) else {
-        return String::new();
-    };
-    let mut buf = [0u8; 128];
-    // SAFETY: buf is writable for buf.len() bytes, cfmt is NUL-terminated and tm
-    // is a valid struct; strftime writes at most buf.len() bytes incl. NUL.
-    let n = unsafe { libc::strftime(buf.as_mut_ptr().cast(), buf.len(), cfmt.as_ptr(), tm) };
-    String::from_utf8_lossy(&buf[..n]).into_owned()
+/// (year, month 1..=12, day) for days since 1970-01-01.
+fn civil_from_days(z: i64) -> (i64, i64, i64) {
+    let z = z + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    (yoe + era * 400 + i64::from(m <= 2), m, d)
+}
+
+/// Break `t` (seconds since the epoch) down with UTC offset `offset`.
+fn breakdown(t: i64, offset: i64) -> Tm {
+    let local = t + offset;
+    let days = local.div_euclid(86_400);
+    let secs = local.rem_euclid(86_400);
+    let (year, m, d) = civil_from_days(days);
+    Tm {
+        year,
+        mon: m - 1,
+        mday: d,
+        hour: secs / 3600,
+        min: secs / 60 % 60,
+        sec: secs % 60,
+        wday: (days + 4).rem_euclid(7),
+        offset,
+    }
+}
+
+/// C `localtime_r`.
+pub fn localtime(t: i64) -> Option<Tm> {
+    Some(breakdown(t, local_type(t).0))
+}
+
+/// C `mktime`: local fields (they may be out of range and are normalized)
+/// back to seconds since the epoch.
+pub fn mktime(tm: &Tm) -> i64 {
+    // Normalize month overflow into the year, then days/hours/... arithmetically.
+    let year = tm.year + tm.mon.div_euclid(12);
+    let mon = tm.mon.rem_euclid(12) + 1;
+    let local = (days_from_civil(year, mon, 1) + tm.mday - 1) * 86_400
+        + tm.hour * 3600
+        + tm.min * 60
+        + tm.sec;
+    let guess = local - local_type(local).0;
+    local - local_type(guess).0
 }
 
 const WDAY: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -60,64 +122,79 @@ const MON: [&str; 12] = [
     "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
 ];
 
+fn wday_name(tm: &Tm) -> &'static str {
+    usize::try_from(tm.wday)
+        .ok()
+        .and_then(|i| WDAY.get(i))
+        .copied()
+        .unwrap_or("???")
+}
+
+fn mon_name(tm: &Tm) -> &'static str {
+    usize::try_from(tm.mon)
+        .ok()
+        .and_then(|i| MON.get(i))
+        .copied()
+        .unwrap_or("???")
+}
+
 /// `Zasctime(localtime(&t))`: asctime without the trailing newline,
 /// e.g. `Tue Dec  1 07:51:59 2026`.
 pub fn zasctime(t: i64) -> String {
-    let Some(tm) = localtime(t) else {
-        return String::new();
-    };
-    let wd = usize::try_from(tm.tm_wday).ok().and_then(|i| WDAY.get(i));
-    let mo = usize::try_from(tm.tm_mon).ok().and_then(|i| MON.get(i));
+    let tm = breakdown(t, local_type(t).0);
     format!(
         "{} {}{:3} {:02}:{:02}:{:02} {}",
-        wd.unwrap_or(&"???"),
-        mo.unwrap_or(&"???"),
-        tm.tm_mday,
-        tm.tm_hour,
-        tm.tm_min,
-        tm.tm_sec,
-        i64::from(tm.tm_year) + 1900
+        wday_name(&tm),
+        mon_name(&tm),
+        tm.mday,
+        tm.hour,
+        tm.min,
+        tm.sec,
+        tm.year
     )
 }
 
 /// IMF-fixdate for the HTTP `Date` header, e.g. `Tue, 01 Dec 2026 07:51:59 GMT`.
 pub fn http_date(t: i64) -> String {
-    let Some(tt) = libc::time_t::try_from(t).ok() else {
-        return String::new();
-    };
-    // SAFETY: an all-zero `tm` is valid; gmtime_r only writes into it.
-    let tm = unsafe {
-        let mut tm: libc::tm = std::mem::zeroed();
-        if libc::gmtime_r(&tt, &mut tm).is_null() {
-            return String::new();
-        }
-        tm
-    };
-    let wd = usize::try_from(tm.tm_wday).ok().and_then(|i| WDAY.get(i));
-    let mo = usize::try_from(tm.tm_mon).ok().and_then(|i| MON.get(i));
+    let tm = breakdown(t, 0);
     format!(
         "{}, {:02} {} {} {:02}:{:02}:{:02} GMT",
-        wd.unwrap_or(&"Sun"),
-        tm.tm_mday,
-        mo.unwrap_or(&"Jan"),
-        i64::from(tm.tm_year) + 1900,
-        tm.tm_hour,
-        tm.tm_min,
-        tm.tm_sec
+        wday_name(&tm),
+        tm.mday,
+        mon_name(&tm),
+        tm.year,
+        tm.hour,
+        tm.min,
+        tm.sec
     )
 }
 
 /// Log timestamp `YYYY-mm-dd HH:MM:SS.uuuuuu TZ` (`mk_tvstamp`).
 pub fn tvstamp(sec: i64, usec: u32) -> String {
-    match localtime(sec) {
-        Some(tm) => format!(
-            "{}.{:06} {}",
-            strftime("%Y-%m-%d %H:%M:%S", &tm),
-            usec,
-            strftime("%Z", &tm)
-        ),
-        None => String::new(),
-    }
+    let (offset, abbr) = local_type(sec);
+    let tm = breakdown(sec, offset);
+    format!(
+        "{}-{:02}-{:02} {:02}:{:02}:{:02}.{usec:06} {abbr}",
+        tm.year,
+        tm.mon + 1,
+        tm.mday,
+        tm.hour,
+        tm.min,
+        tm.sec
+    )
+}
+
+/// syslog timestamp `Mmm dd HH:MM:SS` (RFC 3164).
+pub fn syslog_stamp(t: i64) -> String {
+    let tm = breakdown(t, local_type(t).0);
+    format!(
+        "{} {:2} {:02}:{:02}:{:02}",
+        mon_name(&tm),
+        tm.mday,
+        tm.hour,
+        tm.min,
+        tm.sec
+    )
 }
 
 /// Errors of [`a2time`] with the original's codes.
@@ -192,14 +269,14 @@ pub fn a2time(s: &str, from: i64) -> Result<i64, i32> {
     let mut stm = localtime(from).ok_or(-1)?;
     let target = if is_offset == 0 {
         if i_hour >= 0 {
-            stm.tm_hour = get(i_hour);
+            stm.hour = i64::from(get(i_hour));
         }
         if i_day >= 0 {
-            stm.tm_mday = get(i_day);
+            stm.mday = i64::from(get(i_day));
         }
-        stm.tm_sec = get(i_sec);
-        stm.tm_min = get(i_min);
-        mktime(&mut stm)
+        stm.sec = i64::from(get(i_sec));
+        stm.min = i64::from(get(i_min));
+        mktime(&stm)
     } else {
         let off = i64::from(get(i_sec))
             + 60 * i64::from(get(i_min))
@@ -235,6 +312,20 @@ mod tests {
     #[test]
     fn http_date_format() {
         assert_eq!(http_date(0), "Thu, 01 Jan 1970 00:00:00 GMT");
+    }
+
+    #[test]
+    fn civil_roundtrip() {
+        for d in [-800_000i64, -1, 0, 1, 59, 10_957, 20_788, 2_932_896] {
+            let (y, m, dd) = civil_from_days(d);
+            assert_eq!(days_from_civil(y, m, dd), d);
+        }
+        let tm = breakdown(1_764_575_519, 0); // 2025-12-01 07:51:59 UTC, Monday
+        assert_eq!(
+            (tm.year, tm.mon, tm.mday, tm.hour, tm.min, tm.sec, tm.wday),
+            (2025, 11, 1, 7, 51, 59, 1)
+        );
+        assert_eq!(mktime(&Tm { hour: 31, ..tm }), 1_764_575_519 + 24 * 3600);
     }
 
     #[test]

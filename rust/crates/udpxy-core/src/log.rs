@@ -46,6 +46,23 @@ pub fn is_stderr() -> bool {
     with_state(|s| matches!(s.sink, Sink::Stderr))
 }
 
+/// Log destination for a child process (its standard error).
+pub enum ChildSink {
+    Null,
+    Inherit,
+    File(File),
+}
+
+/// Where a child process should send its log: nowhere, the inherited
+/// stderr, or a duplicate of the `-l` file (same open file, `O_APPEND`).
+pub fn child_sink() -> ChildSink {
+    with_state(|s| match &s.sink {
+        Sink::Null => ChildSink::Null,
+        Sink::Stderr => ChildSink::Inherit,
+        Sink::File(f) => f.try_clone().map_or(ChildSink::Null, ChildSink::File),
+    })
+}
+
 /// True when log output is discarded.
 pub fn is_null() -> bool {
     with_state(|s| matches!(s.sink, Sink::Null))
@@ -105,38 +122,51 @@ pub fn perror(err: i32, args: fmt::Arguments<'_>) {
     let full = format!("{msg}: {}", cstr::strerror(err));
     let use_syslog = with_state(|s| s.syslog);
     if use_syslog {
-        syslog(libc::LOG_ERR | libc::LOG_LOCAL0, &full);
+        syslog(LOG_ERR | LOG_LOCAL0, &full);
     }
     tmlog(format_args!("{full}\n"));
 }
 
-/// `syslog(prio, "%s", msg)`.
-pub fn syslog(prio: libc::c_int, msg: &str) {
-    let Ok(c) = std::ffi::CString::new(msg.replace('\0', "")) else {
-        return;
+/// syslog priorities used by the original.
+pub const LOG_ERR: i32 = 3;
+pub const LOG_NOTICE: i32 = 5;
+pub const LOG_LOCAL0: i32 = 16 << 3;
+
+static SYSLOG_IDENT: Mutex<Option<&'static str>> = Mutex::new(None);
+
+/// `syslog(prio, "%s", msg)` (pure Rust): RFC 3164 datagram to `/dev/log`.
+/// Silently skipped when no syslog daemon listens (e.g. in a container).
+pub fn syslog(prio: i32, msg: &str) {
+    let ident = match SYSLOG_IDENT.lock() {
+        Ok(g) => g.unwrap_or("udpxy"),
+        Err(p) => p.into_inner().unwrap_or("udpxy"),
     };
-    // SAFETY: both format and argument are valid NUL-terminated strings; the
-    // "%s" format consumes exactly one string argument.
-    unsafe { libc::syslog(prio, c"%s".as_ptr(), c.as_ptr()) };
+    let fac = if prio & !7 == 0 {
+        prio | LOG_LOCAL0
+    } else {
+        prio
+    };
+    let line = format!(
+        "<{fac}>{} {ident}[{}]: {}",
+        ctime::syslog_stamp(ctime::now()),
+        std::process::id(),
+        msg.trim_end_matches('\n')
+    );
+    if let Ok(sock) = std::os::unix::net::UnixDatagram::unbound() {
+        let _ = sock.send_to(line.as_bytes(), "/dev/log");
+    }
 }
 
 /// `openlog(ident, LOG_CONS | LOG_PID, LOG_LOCAL0)`.
-pub fn openlog(ident: &'static std::ffi::CStr) {
-    // SAFETY: ident is a 'static NUL-terminated string, as openlog keeps the pointer.
-    unsafe {
-        libc::openlog(
-            ident.as_ptr(),
-            libc::LOG_CONS | libc::LOG_PID,
-            libc::LOG_LOCAL0,
-        )
-    };
+pub fn openlog(ident: &'static str) {
+    if let Ok(mut g) = SYSLOG_IDENT.lock() {
+        *g = Some(ident);
+    }
     enable_syslog(true);
 }
 
 /// `closelog()`.
 pub fn closelog() {
-    // SAFETY: closelog has no preconditions.
-    unsafe { libc::closelog() };
     enable_syslog(false);
 }
 

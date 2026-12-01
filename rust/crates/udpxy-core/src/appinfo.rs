@@ -17,22 +17,13 @@ pub const IPV4_ALL: &str = "0.0.0.0";
 
 /// `get_sysinfo`: `sysname release machine` from `uname(2)`.
 pub fn sysinfo() -> String {
-    // SAFETY: utsname is plain data; uname fills it with NUL-terminated strings.
-    unsafe {
-        let mut u: libc::utsname = std::mem::zeroed();
-        if libc::uname(&mut u) != 0 {
-            return String::new();
-        }
-        let f = |a: &[libc::c_char]| {
-            let bytes: Vec<u8> = a
-                .iter()
-                .take_while(|&&c| c != 0)
-                .map(|&c| c as u8)
-                .collect();
-            String::from_utf8_lossy(&bytes).into_owned()
-        };
-        format!("{} {} {}", f(&u.sysname), f(&u.release), f(&u.machine))
-    }
+    let u = rustix::system::uname();
+    format!(
+        "{} {} {}",
+        u.sysname().to_string_lossy(),
+        u.release().to_string_lossy(),
+        u.machine().to_string_lossy()
+    )
 }
 
 /// `mk_app_info` into the 80-byte `g_app_info` (at most 78 characters).

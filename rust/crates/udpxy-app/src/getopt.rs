@@ -1,90 +1,68 @@
-//! The platform C library's `getopt(3)` (ADR-007).
-//!
-//! The original relies on libc `getopt` for argument order, bundling and the
-//! error messages (`udpxy: invalid option -- 'x'` on glibc, a different text on
-//! musl). Calling the same function keeps the Rust build identical to a C
-//! build on the same libc, which matters for the Alpine/musl Docker image.
+//! POSIX `getopt(3)` in pure Rust, with the exact behaviour and messages of
+//! musl libc (the C library of the original Alpine image, ADR-007/ADR-015):
+//! no argument permutation (option parsing stops at the first operand),
+//! bundled flags (`-vT`), attached or separate arguments (`-p4022`, `-p 4022`),
+//! `--` ends the options, and the diagnostics
+//! `prog: unrecognized option: x` / `prog: option requires an argument: p`.
 
-use std::ffi::{CString, OsString};
-use std::os::unix::ffi::OsStrExt;
-
-// libc's getopt state (POSIX globals, present in glibc and musl).
-extern "C" {
-    static mut optarg: *mut libc::c_char;
-    static mut optind: libc::c_int;
-    static mut optopt: libc::c_int;
-}
+use crate::eprint_raw;
+use std::ffi::OsString;
 
 /// One `getopt` result.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Opt {
     /// An option character with its argument (if the optstring requires one).
     Flag(char, Option<String>),
-    /// `'?'`: unknown option; `optopt` holds the character.
+    /// `'?'`: unknown option or missing argument; holds `optopt`.
     Unknown(char),
     /// `':'`: missing argument (only with a leading `:` in the optstring).
     MissingArg(char),
 }
 
-/// Iterator over `getopt` results. Create only one at a time (libc keeps
-/// global state; the process is single-threaded).
+/// Iterator over the options of `args` (`args[0]` is the program name).
 pub struct Getopt {
-    _args: Vec<CString>,
-    argv: Vec<*mut libc::c_char>,
-    optstring: CString,
+    args: Vec<String>,
+    optstring: Vec<char>,
+    colon_mode: bool,
+    optind: usize,
+    optpos: usize,
 }
 
 impl Getopt {
     pub fn new(args: &[OsString], optstring: &str) -> Self {
-        let cargs: Vec<CString> = args
-            .iter()
-            .map(|a| {
-                let bytes: Vec<u8> = a.as_bytes().iter().copied().filter(|&b| b != 0).collect();
-                CString::new(bytes).unwrap_or_default()
-            })
-            .collect();
-        let mut argv: Vec<*mut libc::c_char> =
-            cargs.iter().map(|c| c.as_ptr().cast_mut()).collect();
-        argv.push(std::ptr::null_mut());
-        // SAFETY: resetting libc's getopt state before a new scan; the process is
-        // single-threaded.
-        unsafe {
-            optind = 1;
+        let mut chars: Vec<char> = optstring.chars().collect();
+        if matches!(chars.first(), Some('+' | '-')) {
+            chars.remove(0);
         }
         Getopt {
-            _args: cargs,
-            argv,
-            optstring: CString::new(optstring).unwrap_or_default(),
+            args: args
+                .iter()
+                .map(|a| a.to_string_lossy().into_owned())
+                .collect(),
+            colon_mode: chars.first() == Some(&':'),
+            optstring: chars,
+            optind: 1,
+            optpos: 0,
         }
-    }
-
-    fn argc(&self) -> libc::c_int {
-        libc::c_int::try_from(self.argv.len() - 1).unwrap_or(libc::c_int::MAX)
     }
 
     /// Index of the first operand after option processing (`optind`).
     pub fn optind(&self) -> usize {
-        // SAFETY: reading libc's global; single-threaded.
-        usize::try_from(unsafe { optind }).unwrap_or(0)
+        self.optind
     }
 
-    /// Argument at `i` of the (possibly permuted) argv.
+    /// Argument at `i`.
     pub fn arg(&self, i: usize) -> Option<String> {
-        let p = *self.argv.get(i)?;
-        if p.is_null() {
-            return None;
-        }
-        // SAFETY: p points into one of the owned CStrings (getopt only permutes
-        // the pointer array, never the strings).
-        Some(
-            unsafe { std::ffi::CStr::from_ptr(p) }
-                .to_string_lossy()
-                .into_owned(),
-        )
+        self.args.get(i).cloned()
     }
 
     pub fn args_len(&self) -> usize {
-        self.argv.len() - 1
+        self.args.len()
+    }
+
+    fn msg(&self, text: &str, c: char) {
+        let prog = self.args.first().map_or("", String::as_str);
+        eprint_raw(&format!("{prog}{text}{c}\n"));
     }
 }
 
@@ -92,31 +70,98 @@ impl Iterator for Getopt {
     type Item = Opt;
 
     fn next(&mut self) -> Option<Opt> {
-        // SAFETY: argv is a NULL-terminated array of pointers to owned C strings
-        // that outlive self; optarg (if set) points into one of them.
-        unsafe {
-            let ch = libc::getopt(self.argc(), self.argv.as_ptr(), self.optstring.as_ptr());
-            if ch == -1 {
+        let cur: Vec<char> = self.args.get(self.optind)?.chars().collect();
+        if self.optpos == 0 {
+            if cur.first() != Some(&'-') || cur.len() == 1 {
+                return None; // operand or "-"
+            }
+            if cur.len() == 2 && cur[1] == '-' {
+                self.optind += 1; // "--"
                 return None;
             }
-            let c = char::from(u8::try_from(ch).unwrap_or(b'?'));
-            let opt_c = char::from(u8::try_from(optopt).unwrap_or(b'?'));
-            match c {
-                '?' => Some(Opt::Unknown(opt_c)),
-                ':' => Some(Opt::MissingArg(opt_c)),
-                _ => {
-                    let arg = if optarg.is_null() {
-                        None
-                    } else {
-                        Some(
-                            std::ffi::CStr::from_ptr(optarg)
-                                .to_string_lossy()
-                                .into_owned(),
-                        )
-                    };
-                    Some(Opt::Flag(c, arg))
+            self.optpos = 1;
+        }
+        let c = cur[self.optpos];
+        self.optpos += 1;
+        if self.optpos >= cur.len() {
+            self.optind += 1;
+            self.optpos = 0;
+        }
+        let found = self.optstring.iter().position(|&d| d == c);
+        let Some(i) = found.filter(|_| c != ':') else {
+            if !self.colon_mode {
+                self.msg(": unrecognized option: ", c);
+            }
+            return Some(Opt::Unknown(c));
+        };
+        if self.optstring.get(i + 1) != Some(&':') {
+            return Some(Opt::Flag(c, None));
+        }
+        // option with argument: rest of this word, or the next word
+        let optional = self.optstring.get(i + 2) == Some(&':');
+        if self.optpos > 0 {
+            let rest: String = cur[self.optpos..].iter().collect();
+            self.optind += 1;
+            self.optpos = 0;
+            return Some(Opt::Flag(c, Some(rest)));
+        }
+        if optional {
+            return Some(Opt::Flag(c, None));
+        }
+        match self.args.get(self.optind) {
+            Some(a) => {
+                let a = a.clone();
+                self.optind += 1;
+                Some(Opt::Flag(c, Some(a)))
+            }
+            None => {
+                self.optind += 1;
+                if self.colon_mode {
+                    return Some(Opt::MissingArg(c));
                 }
+                self.msg(": option requires an argument: ", c);
+                Some(Opt::Unknown(c))
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run(args: &[&str], opts: &str) -> (Vec<Opt>, usize) {
+        let a: Vec<OsString> = args.iter().map(OsString::from).collect();
+        let mut g = Getopt::new(&a, opts);
+        let v: Vec<Opt> = g.by_ref().collect();
+        (v, g.optind())
+    }
+
+    #[test]
+    fn musl_semantics() {
+        let (v, i) = run(&["udpxy", "-vT", "-p4022", "-c", "5", "rest"], "vTp:c:");
+        assert_eq!(
+            v,
+            vec![
+                Opt::Flag('v', None),
+                Opt::Flag('T', None),
+                Opt::Flag('p', Some("4022".into())),
+                Opt::Flag('c', Some("5".into()))
+            ]
+        );
+        assert_eq!(i, 5);
+        // no permutation: stops at the first operand
+        let (v, i) = run(&["udpxrec", "out.ts", "-c", "x"], "c:");
+        assert!(v.is_empty());
+        assert_eq!(i, 1);
+        let (v, _) = run(&["udpxy", "-x"], "p:");
+        assert_eq!(v, vec![Opt::Unknown('x')]);
+        let (v, _) = run(&["udpxy", "-p"], "p:");
+        assert_eq!(v, vec![Opt::Unknown('p')]);
+        let (v, i) = run(&["udpxy", "--", "-p"], "p:");
+        assert!(v.is_empty());
+        assert_eq!(i, 2);
+        let (v, _) = run(&["udpxy", "-p"], ":p:");
+        assert_eq!(v, vec![Opt::MissingArg('p')]);
     }
 }

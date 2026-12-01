@@ -126,12 +126,8 @@ mod tests {
         assert_eq!(a2size("xyz"), Err(ERR_BADMULT));
         assert_eq!(a2size("1e5"), Err(ERR_BADMULT));
         assert_eq!(a2size("1"), Ok(1));
-        let empty = if cfg!(target_env = "musl") {
-            Err(ERR_NUMFMT)
-        } else {
-            Ok(0)
-        };
-        assert_eq!(a2size(""), empty);
+        // musl semantics on every target (strtol sets EINVAL without digits)
+        assert_eq!(a2size(""), Err(ERR_NUMFMT));
         assert_eq!(a2size("-5"), Ok(-5));
         assert_eq!(a2int64("99999999999G"), Err(ERR_OVFLW));
     }
@@ -141,13 +137,12 @@ mod tests {
         crate::compat::with_legacy(true, || {
             assert_eq!(flagval_from(None, 7), 7);
             assert_eq!(flagval_from(Some("1"), 0), 1);
-            // On musl strtol sets EINVAL for words, so C returns the default
-            // (LIKELY_ISSUES C6); on glibc the words are recognized.
-            let musl = cfg!(target_env = "musl");
-            assert_eq!(flagval_from(Some("YES"), 0), if musl { 0 } else { 1 });
-            assert_eq!(flagval_from(Some("off"), 1), if musl { 1 } else { 0 });
+            // musl strtol sets EINVAL for words, so the original (Alpine)
+            // returns the default (LIKELY_ISSUES C6).
+            assert_eq!(flagval_from(Some("YES"), 0), 0);
+            assert_eq!(flagval_from(Some("off"), 1), 1);
             assert_eq!(flagval_from(Some("maybe"), 5), 5);
-            assert_eq!(flagval_from(Some(""), 5), if musl { 5 } else { 0 });
+            assert_eq!(flagval_from(Some(""), 5), 5);
             assert_eq!(timeval_from(Some("3"), 5), 3);
             assert_eq!(timeval_from(Some("3s"), 5), 5);
         });

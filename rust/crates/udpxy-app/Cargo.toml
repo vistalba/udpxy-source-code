@@ -11,8 +11,8 @@ name = "udpxy"
 path = "src/main.rs"
 
 [dependencies]
-libc = "0.2"
-socket2 = { version = "0.6", features = ["all"] }
+rustix = { workspace = true }
+syscalls = { workspace = true }
 udpxy-core = { path = "../udpxy-core" }
 udpxy-net = { path = "../udpxy-net" }
 

@@ -1,5 +1,5 @@
 exit: code 1
 --- stdout
 --- stderr
-udpxy: invalid option -- 'h'
+udpxy: unrecognized option: h
 Unrecognized option: [-h]

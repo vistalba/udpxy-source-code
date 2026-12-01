@@ -1,5 +1,5 @@
 exit: code 1
 --- stdout
 --- stderr
-udpxrec: invalid option -- 'x'
+udpxrec: unrecognized option: x
 Unrecognized option: [-x]

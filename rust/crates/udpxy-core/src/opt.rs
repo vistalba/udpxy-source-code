@@ -55,7 +55,13 @@ impl UdpxyOpt {
     /// footer file could not be read (C returns -1 but keeps the values).
     pub fn from_env() -> (Self, bool) {
         let (ftr, ftr_ok) = read_http_footer();
-        let o = UdpxyOpt {
+        (Self::from_env_with_footer(ftr), ftr_ok)
+    }
+
+    /// Like [`UdpxyOpt::from_env`], with the HTTP 200 footer given (a relay
+    /// process gets it from the server instead of reading the file again).
+    pub fn from_env_with_footer(ftr: String) -> Self {
+        UdpxyOpt {
             is_verbose: false,
             cl_tpstat: false,
             nice_incr: 0,
@@ -76,8 +82,7 @@ impl UdpxyOpt {
             cnt_type: content_type(),
             tcp_nodelay: (get_flagval("UDPXY_TCP_NODELAY", 1) as u16) != 0,
             allow_restart: get_flagval("UDPXY_ALLOW_RESTART", 1) != 0,
-        };
-        (o, ftr_ok)
+        }
     }
 }
 
@@ -104,7 +109,7 @@ fn read_http_footer() -> (String, bool) {
             // txtf_read reports through mperror(stderr, …): syslog + stderr.
             let errno = e.raw_os_error().unwrap_or(0);
             let msg = format!("txtf_read open {path}: {}", cstr::strerror(errno));
-            crate::log::syslog(libc::LOG_ERR | libc::LOG_LOCAL0, &msg);
+            crate::log::syslog(crate::log::LOG_ERR | crate::log::LOG_LOCAL0, &msg);
             let _ = std::io::Write::write_all(&mut std::io::stderr(), stamp(&msg).as_bytes());
             (String::new(), false)
         }

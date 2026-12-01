@@ -1,10 +1,29 @@
-//! C library functions the original relies on (`atoi`, `strtol`, `strtod`,
-//! `inet_aton`, `inet_pton`, `strerror`). They are called through the platform
-//! libc (not re-implemented) because glibc and musl differ in edge cases; this
-//! way the Rust build behaves exactly like a C build on the same libc.
+//! C library semantics the original relies on — implemented in pure Rust.
+//!
+//! The functions reproduce **musl libc** (the C library of the Alpine image the
+//! original runs in): `atoi`, `strtol`, `strtod`, `inet_aton`, `inet_pton` and
+//! `strerror`. `tests/libc_golden.rs` checks them against 12 000+ results
+//! recorded from musl. No C function is called.
 
-use std::ffi::{CStr, CString};
 use std::net::Ipv4Addr;
+
+/// C `long` on this target (64-bit on x86_64/aarch64, 32-bit on armv7).
+#[cfg(target_pointer_width = "64")]
+pub type CLong = i64;
+/// C `long` on this target (64-bit on x86_64/aarch64, 32-bit on armv7).
+#[cfg(not(target_pointer_width = "64"))]
+pub type CLong = i32;
+/// C `unsigned long` on this target.
+#[cfg(target_pointer_width = "64")]
+pub type CULong = u64;
+/// C `unsigned long` on this target.
+#[cfg(not(target_pointer_width = "64"))]
+pub type CULong = u32;
+
+/// C `isspace` in the "C" locale.
+pub fn is_c_space(c: u8) -> bool {
+    matches!(c, b' ' | b'\t' | b'\n' | 0x0b | 0x0c | b'\r')
+}
 
 /// Bytes up to (not including) the first NUL — what a C function sees of a buffer.
 pub fn c_str(bytes: &[u8]) -> &[u8] {
@@ -14,146 +33,413 @@ pub fn c_str(bytes: &[u8]) -> &[u8] {
     }
 }
 
-/// NUL-terminated copy of `s` as C sees it (cut at the first NUL).
-fn to_c(s: &[u8]) -> CString {
-    CString::new(c_str(s)).unwrap_or_default()
+/// `unsigned long` widened to 64 bits (it is 32 bits wide on 32-bit targets).
+#[cfg(target_pointer_width = "64")]
+fn wide_ul(x: CULong) -> u64 {
+    x
 }
 
-/// Thread-local `errno`.
-fn errno_ptr() -> *mut libc::c_int {
-    // SAFETY: __errno_location (glibc and musl) returns the calling thread's
-    // errno slot, valid for the life of the thread.
-    unsafe { libc::__errno_location() }
+/// `unsigned long` widened to 64 bits (it is 32 bits wide on 32-bit targets).
+#[cfg(not(target_pointer_width = "64"))]
+fn wide_ul(x: CULong) -> u64 {
+    u64::from(x)
 }
-
-/// Result of [`strtol`]: the value, the number of bytes consumed (0 if no
-/// conversion was performed) and whether `errno` was set (`ERANGE`; musl also
-/// sets `EINVAL` when nothing was converted).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct StrtolResult {
-    pub value: libc::c_long,
-    pub consumed: usize,
-    pub errno_set: bool,
-}
-
-/// C `strtol(s, &end, 10)` of the platform libc.
-pub fn strtol(s: &[u8]) -> StrtolResult {
-    let c = to_c(s);
-    let mut end: *mut libc::c_char = std::ptr::null_mut();
-    // SAFETY: c is a valid NUL-terminated string; end receives a pointer into it.
-    let (value, err) = unsafe {
-        *errno_ptr() = 0;
-        let v = libc::strtol(c.as_ptr(), &mut end, 10);
-        (v, *errno_ptr())
-    };
-    let consumed = if end.is_null() {
-        0
-    } else {
-        (end as usize).saturating_sub(c.as_ptr() as usize)
-    };
-    StrtolResult {
-        value,
-        consumed,
-        errno_set: err != 0,
-    }
-}
-
-/// C `atoi` of the platform libc (glibc: `(int)strtol`, musl: wrapping int).
-pub fn atoi(s: &[u8]) -> i32 {
-    let c = to_c(s);
-    // SAFETY: c is a valid NUL-terminated string.
-    unsafe { libc::atoi(c.as_ptr()) }
-}
-
-/// The pattern used by the original's environment readers:
-/// `v = strtol(s, &end, 10); if (errno) default; if (*end == 0) v; else default`.
-/// Note: an empty string yields `Some(0)` (no digits, `*end == 0`).
-pub fn strtol_whole(s: &str) -> Option<libc::c_long> {
-    let b = c_str(s.as_bytes());
-    let r = strtol(b);
-    if r.errno_set {
-        return None;
-    }
-    if r.consumed == b.len() || (r.consumed == 0 && b.is_empty()) {
-        Some(r.value)
-    } else {
-        None
-    }
-}
-
-/// `ERANGE` from [`strtod`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct RangeError;
 
 /// Widen a C integer (whose width depends on the target) to `i64`.
 pub fn widen<T: Into<i64>>(v: T) -> i64 {
     v.into()
 }
 
-/// C `strtod(s, NULL)` of the platform libc; `Err` when `errno` is set.
+/// Result of [`strtol`]: the value, the number of bytes consumed (0 if no
+/// conversion was performed) and whether `errno` would be set (`ERANGE`, or
+/// `EINVAL` when nothing was converted — musl behaviour).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StrtolResult {
+    pub value: CLong,
+    pub consumed: usize,
+    pub errno_set: bool,
+}
+
+/// musl `strtol(s, &end, 10)`.
+pub fn strtol(s: &[u8]) -> StrtolResult {
+    let s = c_str(s);
+    let mut i = 0;
+    while i < s.len() && is_c_space(s[i]) {
+        i += 1;
+    }
+    let mut neg = false;
+    if i < s.len() && (s[i] == b'+' || s[i] == b'-') {
+        neg = s[i] == b'-';
+        i += 1;
+    }
+    let start = i;
+    let mut acc: i128 = 0;
+    while i < s.len() && s[i].is_ascii_digit() {
+        if acc <= i128::from(CLong::MAX) + 1 {
+            acc = acc * 10 + i128::from(s[i] - b'0');
+        }
+        i += 1;
+    }
+    if i == start {
+        return StrtolResult {
+            value: 0,
+            consumed: 0,
+            errno_set: true,
+        };
+    }
+    let signed = if neg { -acc } else { acc };
+    match CLong::try_from(signed) {
+        Ok(value) => StrtolResult {
+            value,
+            consumed: i,
+            errno_set: false,
+        },
+        Err(_) => StrtolResult {
+            value: if neg { CLong::MIN } else { CLong::MAX },
+            consumed: i,
+            errno_set: true,
+        },
+    }
+}
+
+/// musl `atoi`: accumulates in `int` with wrap-around (no range check).
+pub fn atoi(s: &[u8]) -> i32 {
+    let s = c_str(s);
+    let mut i = 0;
+    while i < s.len() && is_c_space(s[i]) {
+        i += 1;
+    }
+    let mut neg = false;
+    if i < s.len() && (s[i] == b'+' || s[i] == b'-') {
+        neg = s[i] == b'-';
+        i += 1;
+    }
+    let mut n: i32 = 0;
+    while i < s.len() && s[i].is_ascii_digit() {
+        n = n.wrapping_mul(10).wrapping_sub(i32::from(s[i] - b'0'));
+        i += 1;
+    }
+    if neg {
+        n
+    } else {
+        n.wrapping_neg()
+    }
+}
+
+/// The pattern used by the original's environment readers:
+/// `v = strtol(s, &end, 10); if (errno) default; if (*end == 0) v; else default`.
+pub fn strtol_whole(s: &str) -> Option<CLong> {
+    let b = c_str(s.as_bytes());
+    let r = strtol(b);
+    if r.errno_set || r.consumed != b.len() {
+        None
+    } else {
+        Some(r.value)
+    }
+}
+
+/// `errno` from [`strtod`] (`ERANGE` or, for no conversion, `EINVAL`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RangeError;
+
+/// musl `strtod(s, NULL)`: decimal and hexadecimal floats, `inf`, `nan`.
+/// `Err` when musl sets `errno`.
 pub fn strtod(s: &[u8]) -> Result<f64, RangeError> {
-    let c = to_c(s);
-    // SAFETY: c is a valid NUL-terminated string; a NULL end pointer is allowed.
-    let (v, err) = unsafe {
-        *errno_ptr() = 0;
-        let v = libc::strtod(c.as_ptr(), std::ptr::null_mut());
-        (v, *errno_ptr())
-    };
-    if err != 0 {
+    let s = c_str(s);
+    let mut i = 0;
+    while i < s.len() && is_c_space(s[i]) {
+        i += 1;
+    }
+    let mut neg = false;
+    if i < s.len() && (s[i] == b'+' || s[i] == b'-') {
+        neg = s[i] == b'-';
+        i += 1;
+    }
+    let sign = if neg { -1.0 } else { 1.0 };
+    let rest = &s[i..];
+    let lower: Vec<u8> = rest.iter().take(8).map(u8::to_ascii_lowercase).collect();
+    if lower.starts_with(b"inf") {
+        return Ok(sign * f64::INFINITY);
+    }
+    if lower.starts_with(b"nan") {
+        return Ok(f64::NAN);
+    }
+    if lower.starts_with(b"0x") {
+        return hexfloat(&rest[2..]).map(|v| sign * v);
+    }
+    // decimal: digits [. digits] [e [sign] digits]
+    let mut j = 0;
+    let mut text = String::new();
+    let mut ndigits = 0;
+    let mut nonzero = false;
+    while j < rest.len() && rest[j].is_ascii_digit() {
+        nonzero |= rest[j] != b'0';
+        text.push(char::from(rest[j]));
+        ndigits += 1;
+        j += 1;
+    }
+    if j < rest.len() && rest[j] == b'.' {
+        text.push('.');
+        j += 1;
+        while j < rest.len() && rest[j].is_ascii_digit() {
+            nonzero |= rest[j] != b'0';
+            text.push(char::from(rest[j]));
+            ndigits += 1;
+            j += 1;
+        }
+    }
+    if ndigits == 0 {
+        return Err(RangeError);
+    }
+    if j < rest.len() && (rest[j] == b'e' || rest[j] == b'E') {
+        let mut k = j + 1;
+        let mut exp = String::from("e");
+        if k < rest.len() && (rest[k] == b'+' || rest[k] == b'-') {
+            exp.push(char::from(rest[k]));
+            k += 1;
+        }
+        let digits_start = k;
+        while k < rest.len() && rest[k].is_ascii_digit() {
+            exp.push(char::from(rest[k]));
+            k += 1;
+        }
+        if k > digits_start {
+            text.push_str(&exp);
+        }
+    }
+    if text.starts_with('.') {
+        text.insert(0, '0');
+    }
+    if text.ends_with('.') {
+        text.push('0');
+    }
+    let v: f64 = text.parse().map_err(|_| RangeError)?;
+    range_check(v, nonzero).map(|v| sign * v)
+}
+
+fn range_check(v: f64, nonzero: bool) -> Result<f64, RangeError> {
+    if v.is_infinite() || (v == 0.0 && nonzero) || (v != 0.0 && v.abs() < f64::MIN_POSITIVE) {
         Err(RangeError)
     } else {
         Ok(v)
     }
 }
 
-/// `inet_aton` of the platform libc (glibc accepts `a`, `a.b`, hex/octal parts
-/// and trailing blanks; musl is stricter).
-pub fn inet_aton(s: &str) -> Option<Ipv4Addr> {
-    let c = to_c(s.as_bytes());
-    let mut a = libc::in_addr { s_addr: 0 };
-    // SAFETY: c is a valid C string and `a` a valid out-parameter.
-    let ok = unsafe { inet_aton_c(c.as_ptr(), &mut a) } == 1;
-    ok.then(|| Ipv4Addr::from(u32::from_be(a.s_addr)))
-}
-
-/// `inet_pton(AF_INET, …)` of the platform libc.
-pub fn inet_pton(s: &str) -> Option<Ipv4Addr> {
-    let c = to_c(s.as_bytes());
-    let mut a = libc::in_addr { s_addr: 0 };
-    // SAFETY: c is a valid C string; `a` has room for an IPv4 address.
-    let ok = unsafe {
-        inet_pton_c(
-            libc::AF_INET,
-            c.as_ptr(),
-            (&mut a as *mut libc::in_addr).cast(),
-        )
-    } == 1;
-    ok.then(|| Ipv4Addr::from(u32::from_be(a.s_addr)))
-}
-
-extern "C" {
-    #[link_name = "inet_aton"]
-    fn inet_aton_c(cp: *const libc::c_char, inp: *mut libc::in_addr) -> libc::c_int;
-    #[link_name = "inet_pton"]
-    fn inet_pton_c(
-        af: libc::c_int,
-        src: *const libc::c_char,
-        dst: *mut libc::c_void,
-    ) -> libc::c_int;
-}
-
-/// C `strerror(errno)`.
-pub fn strerror(errno: i32) -> String {
-    // SAFETY: strerror returns a pointer to a NUL-terminated string that stays
-    // valid until the next strerror call; the process is single-threaded
-    // (ADR-002) and the string is copied immediately.
-    unsafe {
-        let p = libc::strerror(errno);
-        if p.is_null() {
-            return format!("Unknown error {errno}");
+/// Hexadecimal float after `0x`: `h[.h][p[sign]d]`; `0x` alone is `0`.
+fn hexfloat(rest: &[u8]) -> Result<f64, RangeError> {
+    let mut mant: u64 = 0;
+    let mut exp: i64 = 0;
+    let mut any = false;
+    let mut nonzero = false;
+    let mut j = 0;
+    let mut frac = false;
+    while j < rest.len() {
+        let c = rest[j];
+        if c == b'.' && !frac {
+            frac = true;
+            j += 1;
+            continue;
         }
-        CStr::from_ptr(p).to_string_lossy().into_owned()
+        let Some(d) = char::from(c).to_digit(16) else {
+            break;
+        };
+        any = true;
+        nonzero |= d != 0;
+        if mant >> 60 == 0 {
+            mant = mant * 16 + u64::from(d);
+            if frac {
+                exp -= 4;
+            }
+        } else if !frac {
+            exp += 4;
+        }
+        j += 1;
     }
+    if !any {
+        return Ok(0.0);
+    }
+    if j < rest.len() && (rest[j] == b'p' || rest[j] == b'P') {
+        let mut k = j + 1;
+        let mut eneg = false;
+        if k < rest.len() && (rest[k] == b'+' || rest[k] == b'-') {
+            eneg = rest[k] == b'-';
+            k += 1;
+        }
+        let start = k;
+        let mut e: i64 = 0;
+        while k < rest.len() && rest[k].is_ascii_digit() {
+            e = (e * 10 + i64::from(rest[k] - b'0')).min(100_000);
+            k += 1;
+        }
+        if k > start {
+            exp += if eneg { -e } else { e };
+        }
+    }
+    let exp = i32::try_from(exp.clamp(-100_000, 100_000)).unwrap_or(0);
+    range_check((mant as f64) * 2f64.powi(exp), nonzero)
+}
+
+/// musl `strtoul(s, &end, 0)` for a string starting with a digit:
+/// (value saturated to `unsigned long`, bytes consumed).
+fn strtoul0(s: &[u8]) -> (CULong, usize) {
+    let (base, mut i) = if s.first() == Some(&b'0') {
+        if s.len() > 2 && (s[1] == b'x' || s[1] == b'X') && char::from(s[2]).is_ascii_hexdigit() {
+            (16u32, 2)
+        } else {
+            (8u32, 0)
+        }
+    } else {
+        (10u32, 0)
+    };
+    let mut v: CULong = 0;
+    let mut overflow = false;
+    let start = i;
+    while let Some(d) = s.get(i).and_then(|&c| char::from(c).to_digit(base)) {
+        match v
+            .checked_mul(CULong::from(base))
+            .and_then(|x| x.checked_add(CULong::from(d)))
+        {
+            Some(x) => v = x,
+            None => overflow = true,
+        }
+        i += 1;
+    }
+    if i == start {
+        // "0x" without hex digit: only the "0" is converted
+        return (0, 1);
+    }
+    (if overflow { CULong::MAX } else { v }, i)
+}
+
+/// musl `inet_aton`: up to four parts (`a`, `a.b`, `a.b.c`, `a.b.c.d`), each
+/// decimal, octal (`0…`) or hex (`0x…`); nothing may follow the address.
+pub fn inet_aton(s: &str) -> Option<Ipv4Addr> {
+    let mut b = c_str(s.as_bytes());
+    let mut a: [CULong; 4] = [0; 4];
+    let mut i = 0;
+    loop {
+        if i == 4 || !b.first().is_some_and(u8::is_ascii_digit) {
+            return None;
+        }
+        let (v, n) = strtoul0(b);
+        a[i] = v;
+        match b.get(n) {
+            None => break,
+            Some(b'.') => {
+                b = &b[n + 1..];
+                i += 1;
+            }
+            Some(_) => return None,
+        }
+    }
+    let mut p: [u64; 4] = [wide_ul(a[0]), wide_ul(a[1]), wide_ul(a[2]), wide_ul(a[3])];
+    if i == 0 {
+        p[1] = p[0] & 0x00ff_ffff;
+        p[0] >>= 24;
+    }
+    if i <= 1 {
+        p[2] = p[1] & 0xffff;
+        p[1] >>= 16;
+    }
+    if i <= 2 {
+        p[3] = p[2] & 0xff;
+        p[2] >>= 8;
+    }
+    let mut out = [0u8; 4];
+    for (o, v) in out.iter_mut().zip(p) {
+        *o = u8::try_from(v).ok()?;
+    }
+    Some(Ipv4Addr::from(out))
+}
+
+/// musl `inet_pton(AF_INET, …)`: exactly four decimal parts of 1–3 digits,
+/// no leading zeros, each ≤ 255.
+pub fn inet_pton(s: &str) -> Option<Ipv4Addr> {
+    let b = c_str(s.as_bytes());
+    let mut out = [0u8; 4];
+    let mut pos = 0;
+    for (i, o) in out.iter_mut().enumerate() {
+        let mut v: u32 = 0;
+        let mut j = 0;
+        while j < 3 && b.get(pos + j).is_some_and(u8::is_ascii_digit) {
+            v = v * 10 + u32::from(b[pos + j] - b'0');
+            j += 1;
+        }
+        if j == 0 || (j > 1 && b[pos] == b'0') || v > 255 {
+            return None;
+        }
+        *o = u8::try_from(v).ok()?;
+        match b.get(pos + j) {
+            None if i == 3 => return Some(Ipv4Addr::from(out)),
+            Some(b'.') if i < 3 => pos += j + 1,
+            _ => return None,
+        }
+    }
+    None
+}
+
+/// musl `strerror(errno)` texts.
+pub fn strerror(errno: i32) -> String {
+    let s = match errno {
+        0 => "No error information",
+        1 => "Operation not permitted",
+        2 => "No such file or directory",
+        3 => "No such process",
+        4 => "Interrupted system call",
+        5 => "I/O error",
+        6 => "No such device or address",
+        7 => "Argument list too long",
+        8 => "Exec format error",
+        9 => "Bad file descriptor",
+        10 => "No child process",
+        11 => "Resource temporarily unavailable",
+        12 => "Out of memory",
+        13 => "Permission denied",
+        14 => "Bad address",
+        16 => "Resource busy",
+        17 => "File exists",
+        18 => "Cross-device link",
+        19 => "No such device",
+        20 => "Not a directory",
+        21 => "Is a directory",
+        22 => "Invalid argument",
+        23 => "Too many open files in system",
+        24 => "No file descriptors available",
+        25 => "Not a tty",
+        26 => "Text file busy",
+        27 => "File too large",
+        28 => "No space left on device",
+        29 => "Invalid seek",
+        30 => "Read-only file system",
+        31 => "Too many links",
+        32 => "Broken pipe",
+        33 => "Domain error",
+        34 => "Result not representable",
+        36 => "Filename too long",
+        38 => "Function not implemented",
+        40 => "Symbolic link loop",
+        71 => "Protocol error",
+        88 => "Not a socket",
+        90 => "Message too large",
+        92 => "Protocol not available",
+        93 => "Protocol not supported",
+        95 => "Not supported",
+        97 => "Address family not supported by protocol",
+        98 => "Address in use",
+        99 => "Address not available",
+        100 => "Network is down",
+        101 => "Network unreachable",
+        103 => "Connection aborted",
+        104 => "Connection reset by peer",
+        105 => "No buffer space available",
+        107 => "Socket not connected",
+        110 => "Operation timed out",
+        111 => "Connection refused",
+        113 => "Host is unreachable",
+        122 => "Quota exceeded",
+        _ => "No error information",
+    };
+    s.to_owned()
 }
 
 /// Copy at most `max` bytes of `s` (C `strncpy` into a buffer of `max + 1` with
@@ -170,66 +456,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn atoi_like_glibc() {
+    fn basics() {
         assert_eq!(atoi(b"4022"), 4022);
         assert_eq!(atoi(b"  -12xyz"), -12);
-        assert_eq!(atoi(b"abc"), 0);
-        assert_eq!(atoi(b"5000/"), 5000);
-        assert_eq!(atoi(b"+7"), 7);
         assert_eq!(atoi(b"12\x0034"), 12);
-        assert_eq!(atoi(b""), 0);
-    }
-
-    #[test]
-    fn strtol_whole_env_pattern() {
         assert_eq!(strtol_whole("5"), Some(5));
-        // musl sets EINVAL when nothing is converted; glibc does not.
-        let empty = if cfg!(target_env = "musl") {
-            None
-        } else {
-            Some(0)
-        };
-        assert_eq!(strtol_whole(""), empty);
-        assert_eq!(strtol_whole("5 "), None);
+        assert_eq!(strtol_whole(""), None);
         assert_eq!(strtol_whole(" 5"), Some(5));
-        assert_eq!(strtol_whole("abc"), None);
-        assert_eq!(strtol_whole("99999999999999999999999"), None);
-        assert_eq!(strtol_whole("+"), None);
-    }
-
-    #[test]
-    fn strtod_cases() {
+        assert_eq!(strtol_whole("5 "), None);
         assert_eq!(strtod(b"1.5"), Ok(1.5));
-        assert_eq!(strtod(b" 10 "), Ok(10.0));
-        assert_eq!(strtod(b"5."), Ok(5.0));
-        assert_eq!(strtod(b".5"), Ok(0.5));
-        let none = if cfg!(target_env = "musl") {
-            Err(RangeError)
-        } else {
-            Ok(0.0)
-        };
-        assert_eq!(strtod(b"-"), none);
-        assert_eq!(strtod(b""), none);
-        assert_eq!(strtod("9".repeat(400).as_bytes()), Err(RangeError));
-    }
-
-    #[test]
-    fn inet_aton_forms() {
-        assert_eq!(inet_aton("127.0.0.1"), Some(Ipv4Addr::new(127, 0, 0, 1)));
+        assert_eq!(strtod(b""), Err(RangeError));
         assert_eq!(inet_aton("127.1"), Some(Ipv4Addr::new(127, 0, 0, 1)));
-        assert_eq!(inet_aton("0x7f.1"), Some(Ipv4Addr::new(127, 0, 0, 1)));
-        assert_eq!(inet_aton("010.0.0.1"), Some(Ipv4Addr::new(8, 0, 0, 1)));
-        assert_eq!(inet_aton("256.1.1.1"), None);
-        assert_eq!(inet_aton("eth0"), None);
-        assert_eq!(inet_aton(""), None);
-        assert_eq!(inet_aton("1.2.3.4.5"), None);
-        assert_eq!(inet_aton("08"), None);
-    }
-
-    #[test]
-    fn inet_pton_strict() {
-        assert!(inet_pton("239.1.1.1").is_some());
-        assert!(inet_pton("239.1.1").is_none());
-        assert!(inet_pton("foo").is_none());
+        assert_eq!(inet_aton("1.2.3.4 "), None);
+        assert_eq!(inet_pton("239.1.1.1"), Some(Ipv4Addr::new(239, 1, 1, 1)));
+        assert_eq!(inet_pton("01.1.1.1"), None);
+        assert_eq!(strerror(2), "No such file or directory");
     }
 }
