@@ -5,7 +5,7 @@
 //! tested without sockets. File input/output (`UDPXY_FILEIO`, UDS format) is not
 //! part of the production build and therefore not ported (LIKELY_ISSUES C4).
 
-use crate::{ctime, rtp, tmlog};
+use crate::{rtp, tmlog};
 
 /// `ETHERNET_MTU`: max bytes read per datagram while the format is (or may be) RTP.
 pub const ETHERNET_MTU: usize = 1500;
@@ -121,8 +121,25 @@ impl DStream {
         }
     }
 
+    /// Max bytes the C code reads for a datagram that starts a new batch in a
+    /// buffer of `rbuf_len` bytes (used by opportunistic batching so that every
+    /// datagram is truncated exactly like in the original).
+    pub fn next_limit(&self, rbuf_len: usize) -> usize {
+        if self.stype == StreamType::Raw {
+            rbuf_len
+        } else {
+            self.chunk_len(rbuf_len)
+        }
+    }
+
+    /// True (once) when the last processed datagram had to be dropped
+    /// (invalid RTP in scattered mode).
+    pub fn take_drop(&mut self) -> bool {
+        std::mem::take(&mut self.drop_packet)
+    }
+
     /// Post-process a datagram received at `buf[off..off + n]`.
-    fn on_packet(&mut self, buf: &[u8], off: usize, n: usize) {
+    pub fn on_packet(&mut self, buf: &[u8], off: usize, n: usize) {
         let pkt = &buf[off..off + n];
         if self.check_fmt {
             self.stype = detect(pkt);
@@ -184,7 +201,9 @@ pub fn read_data<S: PacketSource>(
     opt: &ReadOpt,
 ) -> Option<usize> {
     let data_len = data.len() as isize;
-    let start = ctime::now();
+    // Monotonic: the hold timeout is immune to wall-clock jumps (C uses
+    // time() in whole seconds, LIKELY_ISSUES B27).
+    let start = std::time::Instant::now();
     let mut n: isize = 0;
     let mut nrcv: isize = -1;
     let mut m: i32 = 0;
@@ -204,8 +223,8 @@ pub fn read_data<S: PacketSource>(
             break;
         }
         if opt.buf_tmout != -1 {
-            let held = ctime::now() - start;
-            if held >= opt.buf_tmout {
+            let held = i64::try_from(start.elapsed().as_millis()).unwrap_or(i64::MAX);
+            if held >= opt.buf_tmout.saturating_mul(1000) {
                 break;
             }
         }

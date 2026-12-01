@@ -248,6 +248,65 @@ pub fn writev_iovec(fd: RawFd, iov: &[libc::iovec]) -> io::Result<usize> {
     usize::try_from(n).map_err(|_| io::Error::last_os_error())
 }
 
+/// Non-blocking batch receive (`recvmmsg` with `MSG_DONTWAIT`): datagram `i`
+/// is stored at `data[slots[i].0 ..][.. slots[i].1]` (truncated to the slot
+/// size like `read`); `lens` receives the byte counts. Returns the number of
+/// datagrams received (0 when none were queued).
+pub fn recv_batch(
+    fd: RawFd,
+    data: &mut [u8],
+    slots: &[(usize, usize)],
+    hdrs: &mut Vec<libc::mmsghdr>,
+    iovs: &mut Vec<libc::iovec>,
+    lens: &mut Vec<usize>,
+) -> io::Result<usize> {
+    iovs.clear();
+    hdrs.clear();
+    lens.clear();
+    for &(off, len) in slots {
+        let Some(slot) = data.get_mut(off..off + len) else {
+            break;
+        };
+        iovs.push(libc::iovec {
+            iov_base: slot.as_mut_ptr().cast(),
+            iov_len: slot.len(),
+        });
+    }
+    if iovs.is_empty() {
+        return Ok(0);
+    }
+    for iov in iovs.iter_mut() {
+        // SAFETY: mmsghdr is plain data; all-zero is a valid empty header.
+        let mut h: libc::mmsghdr = unsafe { std::mem::zeroed() };
+        h.msg_hdr.msg_iov = iov;
+        h.msg_hdr.msg_iovlen = 1;
+        hdrs.push(h);
+    }
+    let vlen = u32::try_from(hdrs.len()).unwrap_or(u32::MAX);
+    // SAFETY: every header points to one iovec in `iovs`, which points into a
+    // distinct, live, writable region of `data`; both vectors are not touched
+    // until the call returns; no timeout pointer is passed.
+    let n = unsafe {
+        libc::recvmmsg(
+            fd,
+            hdrs.as_mut_ptr(),
+            vlen as _,
+            libc::MSG_DONTWAIT as _,
+            std::ptr::null_mut(),
+        )
+    };
+    if n < 0 {
+        let e = io::Error::last_os_error();
+        return match e.raw_os_error() {
+            Some(c) if c == libc::EAGAIN || c == libc::EWOULDBLOCK || c == libc::EINTR => Ok(0),
+            _ => Err(e),
+        };
+    }
+    let n = usize::try_from(n).unwrap_or(0);
+    lens.extend(hdrs.iter().take(n).map(|h| h.msg_len as usize));
+    Ok(n)
+}
+
 /// `alarm(sec)`.
 pub fn alarm(sec: u32) {
     // SAFETY: alarm has no memory effects.

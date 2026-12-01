@@ -8,6 +8,7 @@ use crate::sys::{self, Select, SigSet};
 use socket2::Socket;
 use std::net::Ipv4Addr;
 use std::os::fd::{AsRawFd, RawFd};
+use std::time::{Duration, Instant};
 use udpxy_core::rparse;
 use udpxy_core::statuspage::{self, Page, ServerInfo};
 use udpxy_core::{cstr, ctime, log, mperror, tmlog};
@@ -19,7 +20,28 @@ const MAX_NASOCK: usize = 16;
 /// An accepted connection waiting for its request (`tmfd_t`).
 struct Accepted {
     sock: Socket,
-    atime: i64,
+    /// Accept time (monotonic).
+    atime: Instant,
+    /// Request bytes received so far (a request may arrive in pieces).
+    buf: Vec<u8>,
+}
+
+impl Accepted {
+    /// Idle limit for a connection without a complete request. The C code
+    /// closes after `ssel_tmout` .. `ssel_tmout + 1` seconds (whole-second
+    /// clock); the upper bound is used so no client is cut off earlier.
+    fn timed_out(&self, ssel_tmout: i64) -> bool {
+        let limit = u64::try_from(ssel_tmout.saturating_add(1)).unwrap_or(0);
+        self.atime.elapsed() > Duration::from_secs(limit)
+    }
+}
+
+/// Result of reading from an accepted connection.
+enum ReadCmd {
+    /// More bytes are needed for a complete request line.
+    Pending,
+    /// Parsed into `ctx.rq` (0) or failed with the original's error code.
+    Done(i32),
 }
 
 /// `srv_loop`.
@@ -111,8 +133,7 @@ pub fn srv_loop(cfg: &Config, ipaddr: &str, port: u16, mcast_addr: &str) -> i32 
     drop(asock);
     sys::sigsetmask(&oset);
     wait_children(&mut ctx, true);
-    terminate_all_clients(&ctx);
-    wait_children(&mut ctx, false);
+    stop_all_clients(&mut ctx);
     drop(lsock);
     ctx.close_pipes();
     tmlog!("Server exits with rc=[{rc}]\n");
@@ -139,6 +160,54 @@ pub fn wait_children(ctx: &mut ServerCtx, nohang: bool) {
             }
         }
     }
+}
+
+/// Grace period for relays to exit after SIGQUIT before they are killed.
+const STOP_GRACE: Duration = Duration::from_secs(2);
+
+/// Stop every relay and reap it: SIGQUIT, wait up to [`STOP_GRACE`], then
+/// SIGKILL. Unlike C's `wait_all` (which returns at once when no SIGCHLD is
+/// pending, LIKELY_ISSUES B12), the client table is accurate afterwards and no
+/// zombies remain.
+pub fn stop_all_clients(ctx: &mut ServerCtx) {
+    terminate_all_clients(ctx);
+    let deadline = Instant::now() + STOP_GRACE;
+    let mut killed = false;
+    while ctx.cl.iter().any(|c| c.pid > 0) {
+        match sys::waitpid_any(!killed) {
+            Ok(Some(pid)) => {
+                tmlog!("Client [{pid}] has exited.\n");
+                ctx.delete_client(pid);
+                continue;
+            }
+            Ok(None) => {}
+            Err(e) => {
+                if e != libc::ECHILD {
+                    mperror!(e, "stop_all_clients: waitpid");
+                }
+                // Nothing left to reap: forget stale entries.
+                for c in ctx.cl.iter_mut() {
+                    if c.pid > 0 {
+                        c.pid = 0;
+                        c.tail.clear();
+                    }
+                }
+                ctx.clfree = ctx.cl.len();
+                break;
+            }
+        }
+        if !killed && Instant::now() >= deadline {
+            for c in &ctx.cl {
+                if c.pid > 0 {
+                    let _ = sys::kill(c.pid, libc::SIGKILL);
+                }
+            }
+            killed = true;
+        } else if !killed {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+    sys::CHILD_EXIT.store(false, std::sync::atomic::Ordering::SeqCst);
 }
 
 /// `terminate_all_clients`: SIGQUIT every relay.
@@ -198,7 +267,8 @@ fn accept_requests(cfg: &Config, lsock: &Socket, asock: &mut Vec<Accepted>) {
         }
         asock.push(Accepted {
             sock: s,
-            atime: ctime::now(),
+            atime: Instant::now(),
+            buf: Vec::new(),
         });
         naccepted += 1;
     }
@@ -208,8 +278,7 @@ fn accept_requests(cfg: &Config, lsock: &Socket, asock: &mut Vec<Accepted>) {
 }
 
 fn tmout_requests(cfg: &Config, asock: &mut Vec<Accepted>) {
-    let now = ctime::now();
-    asock.retain(|a| a.atime + cfg.opt.ssel_tmout >= now);
+    asock.retain(|a| !a.timed_out(cfg.opt.ssel_tmout));
 }
 
 fn process_requests(
@@ -219,19 +288,29 @@ fn process_requests(
     ctx: &mut ServerCtx,
     lsock: &Socket,
 ) {
-    let now = ctime::now();
     let mut pending: Vec<Option<Accepted>> = std::mem::take(asock).into_iter().map(Some).collect();
     for i in 0..pending.len() {
         let Some(a) = pending[i].take() else { continue };
         let fd = a.sock.as_raw_fd();
         if !ready.contains(&fd) {
-            if a.atime + cfg.opt.ssel_tmout < now {
+            if a.timed_out(cfg.opt.ssel_tmout) {
                 continue; // timed out: dropped (closed)
             }
             asock.push(a);
             continue;
         }
-        if read_command(&a.sock, ctx) == 0 {
+        let mut a = a;
+        match read_command(&mut a, ctx) {
+            ReadCmd::Pending => {
+                if !a.timed_out(cfg.opt.ssel_tmout) {
+                    asock.push(a);
+                }
+                continue;
+            }
+            ReadCmd::Done(rc) if rc != 0 => continue,
+            ReadCmd::Done(_) => {}
+        }
+        {
             // Connections of other clients that are still open here; a relay
             // child closes its copies of them (LIKELY_ISSUES B17, hardened).
             let others: Vec<RawFd> = asock
@@ -250,34 +329,53 @@ fn process_requests(
     }
 }
 
-/// `read_command`: one `recv` of up to 2048 bytes, parsed into `ctx.rq`.
-fn read_command(s: &Socket, ctx: &mut ServerCtx) -> i32 {
-    let mut buf = [0u8; rparse::DBUF_SZ];
-    let n = match sys::read(s.as_raw_fd(), &mut buf) {
+/// `read_command`: read the request (up to 2048 bytes) and parse it into
+/// `ctx.rq`. The C code parses the first `recv` only, so a request split
+/// over several TCP segments got no answer; here bytes are collected until the
+/// request line is complete (space after the path or a line end), 2048 bytes,
+/// end of stream, or the accept timeout. Complete requests are parsed exactly
+/// as before.
+fn read_command(a: &mut Accepted, ctx: &mut ServerCtx) -> ReadCmd {
+    let mut chunk = [0u8; rparse::DBUF_SZ];
+    let room = rparse::DBUF_SZ - a.buf.len().min(rparse::DBUF_SZ);
+    let n = match sys::read(a.sock.as_raw_fd(), &mut chunk[..room]) {
         Ok(n) => n,
         Err(e) => {
             let c = e.raw_os_error().unwrap_or(0);
+            if c == libc::EAGAIN || c == libc::EINTR {
+                return ReadCmd::Pending;
+            }
             if !no_fault(c) {
                 mperror!(c, "read_command - recv ({c})");
             }
-            return c;
+            return ReadCmd::Done(c);
         }
     };
-    if n == 0 {
-        tmlog!("read_command: client closed socket [{}]\n", s.as_raw_fd());
-        return 1;
+    if n == 0 && a.buf.is_empty() {
+        tmlog!(
+            "read_command: client closed socket [{}]\n",
+            a.sock.as_raw_fd()
+        );
+        return ReadCmd::Done(1);
     }
-    let request = match rparse::get_request(&buf[..n]) {
+    a.buf.extend_from_slice(&chunk[..n]);
+    let parsed = rparse::get_request(&a.buf);
+    let complete =
+        parsed.is_ok() || n == 0 || a.buf.len() >= rparse::DBUF_SZ || a.buf.contains(&b'\n');
+    if !complete {
+        return ReadCmd::Pending;
+    }
+    let request = match parsed {
         Ok(r) => r,
-        Err(rc) => return rc,
+        Err(rc) => return ReadCmd::Done(rc),
     };
     ctx.rq = rparse::Request::default();
     match rparse::parse_param(&request) {
         Ok(rq) => {
             ctx.rq = rq;
-            0
+            ReadCmd::Done(0)
         }
-        Err(rc) => rc,
+        Err(rc) => ReadCmd::Done(rc),
     }
 }
 
@@ -368,8 +466,7 @@ fn process_command(
         // unknown command, so no client can terminate all streams.
         "restart" if cfg.opt.allow_restart => {
             let _ = report_status(s, ctx, Page::Restart);
-            terminate_all_clients(ctx);
-            wait_children(ctx, false);
+            stop_all_clients(ctx);
             0
         }
         _ => {
@@ -433,8 +530,11 @@ fn udp_relay(
         Ok(Some(pid)) => pid,
         Err(e) => {
             // C treats fork() == -1 like a parent with pid -1.
+            // C registers a client with pid -1 here and leaks the slot;
+            // answer the request instead (hardening).
             mperror!(e.raw_os_error().unwrap_or(0), "udp_relay: fork");
-            -1
+            send_http_response(cfg, fd, 500, "Service error");
+            return 3;
         }
     };
     ctx.add_client(pid, &parsed.mcast_addr, parsed.port, sock::peer_v4(s))

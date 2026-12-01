@@ -187,6 +187,20 @@ fn run_steps(steps: &[Step], port: Option<u16>, t: &mut String) -> Result<(), St
                 let _ = writeln!(t, "=== {n} close {id}");
             }
             Step::Sleep { ms } => std::thread::sleep(Duration::from_millis(*ms)),
+            Step::Split { parts, delay_ms } => {
+                let mut s = connect(port)?;
+                let _ = s.set_nodelay(true);
+                for (k, part) in parts.iter().enumerate() {
+                    if k > 0 {
+                        std::thread::sleep(Duration::from_millis(*delay_ms));
+                    }
+                    s.write_all(part.as_bytes()).map_err(|e| e.to_string())?;
+                }
+                let resp = read_until_eof(&mut s, RESPONSE_TIMEOUT)?;
+                let _ = writeln!(t, "=== {n} split {:?}", parts);
+                t.push_str(&normalize::text(&normalize::bytes(&resp), port, None)?);
+                t.push('\n');
+            }
         }
     }
     Ok(())

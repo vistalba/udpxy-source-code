@@ -24,6 +24,7 @@ struct Args {
     cases: PathBuf,
     filter: Option<String>,
     runs: usize,
+    overrides: Option<PathBuf>,
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -32,6 +33,7 @@ fn parse_args() -> Result<Args, String> {
     let mut bin = None;
     let mut cases = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../app-cases"));
     let mut filter = None;
+    let mut overrides = None;
     let mut runs = 2;
     while let Some(a) = it.next() {
         let mut val = || it.next().ok_or_else(|| format!("{a} needs a value"));
@@ -39,6 +41,7 @@ fn parse_args() -> Result<Args, String> {
             "--bin" => bin = Some(PathBuf::from(val()?)),
             "--cases" => cases = PathBuf::from(val()?),
             "--case" => filter = Some(val()?),
+            "--overrides" => overrides = Some(PathBuf::from(val()?)),
             "--runs" => runs = val()?.parse().map_err(|e| format!("--runs: {e}"))?,
             _ => return Err(usage()),
         }
@@ -51,11 +54,12 @@ fn parse_args() -> Result<Args, String> {
         cases,
         filter,
         runs: runs.max(1),
+        overrides,
     })
 }
 
 fn usage() -> String {
-    "usage: parity (record|replay) --bin PATH [--cases DIR] [--case FILTER] [--runs N]".to_owned()
+    "usage: parity (record|replay) --bin PATH [--cases DIR] [--case FILTER] [--runs N] [--overrides DIR]".to_owned()
 }
 
 fn main() -> ExitCode {
@@ -146,7 +150,7 @@ fn real_main() -> Result<bool, String> {
     for c in &cases {
         let result = match args.cmd.as_str() {
             "record" => record(&ctx, c, args.runs),
-            "replay" => replay(&ctx, c),
+            "replay" => replay(&ctx, c, args.overrides.as_deref()),
             _ => return Err(usage()),
         };
         match result {
@@ -182,8 +186,18 @@ fn record(ctx: &run::Ctx<'_>, c: &case::Case, runs: usize) -> Result<(), String>
     std::fs::write(c.expected_path(), first).map_err(|e| e.to_string())
 }
 
-fn replay(ctx: &run::Ctx<'_>, c: &case::Case) -> Result<(), String> {
-    let path = c.expected_path();
+/// `overrides`: directory with `<kind>/<name>.expected` files that replace the
+/// recorded expectation for cases whose behaviour was changed on purpose
+/// (documented in `known-diffs.md`).
+fn replay(
+    ctx: &run::Ctx<'_>,
+    c: &case::Case,
+    overrides: Option<&std::path::Path>,
+) -> Result<(), String> {
+    let path = overrides
+        .map(|d| d.join(format!("{}.expected", c.name)))
+        .filter(|p| p.exists())
+        .unwrap_or_else(|| c.expected_path());
     let expected = std::fs::read_to_string(&path)
         .map_err(|e| format!("{}: {e} (record first)", path.display()))?;
     let actual = run::run(ctx, c)?;

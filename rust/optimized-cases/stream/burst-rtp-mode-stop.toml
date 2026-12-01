@@ -1,0 +1,36 @@
+note = "optimized: /rtp/ burst with a non-RTP datagram in the middle ends the relay exactly there"
+kind = "server"
+args = ["-T", "-a", "127.0.0.1", "-p", "{PORT}", "-m", "127.0.0.1"]
+
+[[steps]]
+op = "open"
+id = "a"
+raw = "GET /rtp/239.10.10.4:6914/ HTTP/1.1\r\nHost: x\r\n\r\n"
+
+[[steps]]
+op = "send"
+group = "239.10.10.4"
+port = 6914
+payload = "rtp"
+count = 50
+interval_ms = 0
+
+[[steps]]
+op = "send"
+group = "239.10.10.4"
+port = 6914
+payload = "ts"
+count = 1
+interval_ms = 0
+
+[[steps]]
+op = "send"
+group = "239.10.10.4"
+port = 6914
+payload = "rtp"
+count = 50
+interval_ms = 0
+[[steps]]
+op = "drain"
+id = "a"
+idle_ms = 1000

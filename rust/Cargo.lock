@@ -573,6 +573,7 @@ name = "udpxy-app"
 version = "1.0.25"
 dependencies = [
  "libc",
+ "proptest",
  "socket2",
  "udpxy-core",
  "udpxy-net",

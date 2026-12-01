@@ -226,13 +226,14 @@ impl TpsData {
         }
     }
 
-    /// `tpstat_update`: send an update every 1000 iterations or 10 seconds.
-    pub fn update(&mut self, pipe_w: RawFd, nbytes: isize) {
+    /// `tpstat_update`: send an update every 1000 datagrams or 10 seconds.
+    /// (C counts loop iterations, which equal datagrams without batching.)
+    pub fn update(&mut self, pipe_w: RawFd, nbytes: isize, datagrams: u32) {
         const MAX_NOUPDATE_ITER: f64 = 1000.0;
         const MAX_SEC: f64 = 10.0;
         self.nbytes += nbytes as f64;
         let nsec = (ctime::now() - self.tm_from) as f64;
-        self.niter += 1.0;
+        self.niter += f64::from(datagrams);
         if !(self.niter >= MAX_NOUPDATE_ITER || nsec >= MAX_SEC) {
             return;
         }

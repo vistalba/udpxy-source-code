@@ -72,6 +72,13 @@ pub enum Step {
     Sleep {
         ms: u64,
     },
+    /// Send `parts` one after another with `delay_ms` pauses on one
+    /// connection, then read the whole response (request split over packets).
+    Split {
+        parts: Vec<String>,
+        #[serde(default = "default_interval")]
+        delay_ms: u64,
+    },
 }
 
 fn default_interval() -> u64 {
