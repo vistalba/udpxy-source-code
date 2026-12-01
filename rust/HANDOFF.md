@@ -6,13 +6,16 @@
   - glibc: C 106/106, Rust 106/106 (`parity replay`).
   - musl/Alpine: C image (built like vistalba/udpxy) recorded, Rust image replayed 106/106,
     plus container smoke test (`docker/docker-parity.sh`).
+  - ARM: the linux/arm64 and linux/arm/v7 image builds replay 106/106 under QEMU (CI).
 - **Differential tests** against `rparse.c`, `rtp.c`, `util.c`, `dpkt.c` and libc (feature
   `c-oracle`, thousands of proptest inputs each) and robustness property tests: green.
 - **Performance:** no loss at 10 × 52.6 Mbit/s; one read + one write per batch like C; CPU on
-  par (musl 2.40 s C vs 2.45 s Rust), RSS lower (4.9 vs 6.5 MB). See README.
+  par (musl 2.40 s C vs 2.45 s Rust; CI runner 1.42 s vs 1.43 s), RSS lower. See README.
 - **Docker:** `Dockerfile` (drop-in: same path, entrypoint, `UDPXY_OPTS`), multi-arch workflow
   `docker-rust` (push only on manual dispatch), `cutover.sh`.
-- **Documentation:** `LIKELY_ISSUES.md` (40 items kept for compatibility), ADR-001…010.
+- **Documentation:** `LIKELY_ISSUES.md` (41 items kept for compatibility), ADR-001…010.
+- **CI (all green):** fmt/clippy/tests incl. C differential tests; cross builds armv7 gnu/musl,
+  aarch64; parity C + Rust + bench; Docker parity amd64/arm64/armv7 + smoke test; multi-arch build.
 - Open / for the user to decide:
   - Which `LIKELY_ISSUES.md` items to fix (would change behaviour).
   - Registry/tag for publishing (`docker-rust` workflow → GHCR by default).

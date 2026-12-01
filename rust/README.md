@@ -112,6 +112,9 @@ Results (2026-12-01, x86_64, 10 clients × 52.6 Mbit/s for 10 s):
 | C, musl (current image) | 65.8 MB per client | 0 | 2.40 s | 6.5 MB |
 | Rust, musl (udpxy-rust image) | 65.8 MB per client | 0 | 2.45 s | 4.9 MB |
 
+GitHub Actions runner (10 clients × 52.6 Mbit/s, 5 s): C 1.42 s CPU, Rust 1.43 s CPU, no loss,
+RSS 14.1 MB vs 12.8 MB.
+
 The relay hot path performs exactly one `read` and one `write` (or `writev` for RTP)
 per datagram batch, like the C code, with no allocation per packet. Image size:
 13.8 MB (C image: 13.1 MB).
