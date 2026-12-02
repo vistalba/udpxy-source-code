@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 vistalba (Rust port)
-//! `parity bench`: load test of one udpxy binary. N HTTP clients relay the same
-//! multicast group while a sender pushes TS datagrams at a fixed rate; reports
+//! `parity bench`: load test of one udpxy binary. N HTTP clients relay one or
+//! more multicast channels (client i watches channel i mod `channels`) while a
+//! sender pushes TS datagrams at a fixed rate into every channel; reports
 //! delivered bytes, loss and the CPU time / RSS of the server and its relays.
 
 use crate::payload;
@@ -16,12 +17,15 @@ use std::time::{Duration, Instant};
 
 pub struct BenchOpt {
     pub clients: usize,
+    /// Number of multicast channels the clients are spread over.
+    pub channels: usize,
     pub seconds: u64,
     pub rate: u64,
     pub extra_args: Vec<String>,
 }
 
 pub struct BenchResult {
+    /// Bytes sent into each channel.
     pub sent_bytes: u64,
     pub min_client_bytes: u64,
     pub max_client_bytes: u64,
@@ -78,7 +82,10 @@ pub fn run(bin: &Path, o: &BenchOpt) -> Result<BenchResult, String> {
         .and_then(|l| l.local_addr())
         .map_err(|e| e.to_string())?
         .port();
-    let group = Ipv4Addr::new(239, 10, 200, 1);
+    let channels = o.channels.max(1);
+    let groups: Vec<Ipv4Addr> = (0..channels)
+        .map(|c| Ipv4Addr::new(239, 10, 200, u8::try_from(c + 1).unwrap_or(1)))
+        .collect();
     let gport = 7001u16;
     let mut child = Command::new(bin)
         .arg0("udpxy")
@@ -110,7 +117,8 @@ pub fn run(bin: &Path, o: &BenchOpt) -> Result<BenchResult, String> {
 
     let stop = Arc::new(AtomicBool::new(false));
     let mut readers = Vec::new();
-    for _ in 0..o.clients {
+    for i in 0..o.clients {
+        let group = groups[i % channels];
         let mut s = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).map_err(|e| e.to_string())?;
         s.write_all(format!("GET /udp/{group}:{gport}/ HTTP/1.1\r\n\r\n").as_bytes())
             .map_err(|e| e.to_string())?;
@@ -154,7 +162,10 @@ pub fn run(bin: &Path, o: &BenchOpt) -> Result<BenchResult, String> {
 
     // Sender: `rate` datagrams per second in 10 ms slices.
     let tx = crate::mcast_sender(Ipv4Addr::LOCALHOST)?;
-    let dst = SocketAddrV4::new(group, gport);
+    let dsts: Vec<SocketAddrV4> = groups
+        .iter()
+        .map(|&g| SocketAddrV4::new(g, gport))
+        .collect();
     let per_slice = (o.rate / 100).max(1);
     let slices = o.seconds * 100;
     let pkt = payload::datagram("ts", 0)?;
@@ -166,8 +177,10 @@ pub fn run(bin: &Path, o: &BenchOpt) -> Result<BenchResult, String> {
     let mut sent = 0u64;
     for i in 0..slices {
         for _ in 0..per_slice {
-            if tx.send_to(&pkt, dst).is_ok() {
-                sent += pkt.len() as u64;
+            for (k, dst) in dsts.iter().enumerate() {
+                if tx.send_to(&pkt, dst).is_ok() && k == 0 {
+                    sent += pkt.len() as u64;
+                }
             }
         }
         let next = Duration::from_millis(10 * (i + 1));

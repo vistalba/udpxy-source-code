@@ -6,7 +6,7 @@
 //! ```text
 //! parity replay --bin target/release/udpxy [--cases cases] [--case FILTER] [--jobs N]
 //! parity record --bin target/release/udpxy --case modern/http/new-case [--runs 2]
-//! parity bench  --bin A [--bin B] [--clients N] [--seconds S] [--rate PPS]
+//! parity bench  --bin [NAME=]A [--bin …] [--clients N] [--channels N] [--rate PPS] [--runs N]
 //! ```
 //!
 //! `record` runs every case `--runs` times and refuses to write an `.expected`
@@ -110,56 +110,110 @@ fn main() -> ExitCode {
     }
 }
 
+/// Median, minimum and maximum of `v` (not empty).
+fn stats(v: &[f64]) -> (f64, f64, f64) {
+    let mut s = v.to_vec();
+    s.sort_by(f64::total_cmp);
+    let n = s.len();
+    let med = if n % 2 == 1 {
+        s[n / 2]
+    } else {
+        (s[n / 2 - 1] + s[n / 2]) / 2.0
+    };
+    (med, s[0], s[n - 1])
+}
+
 fn bench_main() -> Result<bool, String> {
     let mut it = std::env::args().skip(2);
-    let mut bins = Vec::new();
+    let mut bins: Vec<(String, PathBuf)> = Vec::new();
+    let mut runs = 1usize;
+    let mut markdown = false;
     let mut o = bench::BenchOpt {
         clients: 10,
+        channels: 1,
         seconds: 10,
         rate: 5000,
         extra_args: Vec::new(),
     };
+    let usage = "usage: parity bench --bin [NAME=]PATH [--bin …] [--clients N] [--channels N] \
+                 [--seconds S] [--rate PPS] [--runs N] [--markdown] [-- udpxy args]";
     while let Some(a) = it.next() {
         let mut val = || it.next().ok_or_else(|| format!("{a} needs a value"));
         match a.as_str() {
-            "--bin" => bins.push(PathBuf::from(val()?)),
+            "--bin" => {
+                let v = val()?;
+                let (name, path) = match v.split_once('=') {
+                    Some((n, p)) => (n.to_owned(), PathBuf::from(p)),
+                    None => (v.clone(), PathBuf::from(&v)),
+                };
+                bins.push((name, path));
+            }
             "--clients" => o.clients = val()?.parse().map_err(|e| format!("--clients: {e}"))?,
+            "--channels" => o.channels = val()?.parse().map_err(|e| format!("--channels: {e}"))?,
             "--seconds" => o.seconds = val()?.parse().map_err(|e| format!("--seconds: {e}"))?,
             "--rate" => o.rate = val()?.parse().map_err(|e| format!("--rate: {e}"))?,
+            "--runs" => runs = val()?.parse().map_err(|e| format!("--runs: {e}"))?,
+            "--markdown" => markdown = true,
             "--" => o.extra_args = it.by_ref().collect(),
-            _ => return Err("usage: parity bench --bin A [--bin B] [--clients N] [--seconds S] [--rate PPS] [-- udpxy args]".into()),
+            _ => return Err(usage.into()),
         }
     }
+    if bins.is_empty() {
+        return Err(usage.into());
+    }
+    let runs = runs.max(1);
     println!(
-        "{} clients, {} s, {} datagrams/s of 1316 bytes ({:.1} Mbit/s per client)\n",
+        "{} clients on {} channel(s), {} s, {} datagrams/s of 1316 bytes per channel \
+         ({:.1} Mbit/s per client), {runs} run(s), interleaved\n",
         o.clients,
+        o.channels.max(1),
         o.seconds,
         o.rate,
         o.rate as f64 * 1316.0 * 8.0 / 1e6
     );
     println!(
-        "{:<40} {:>10} {:>10} {:>9} {:>9}",
-        "binary", "sent MB", "min rcv MB", "CPU s", "RSS MB"
+        "{:<4} {:<20} {:>10} {:>10} {:>7} {:>8} {:>8}",
+        "run", "binary", "sent MB", "min rcv MB", "loss %", "CPU s", "RSS MB"
     );
-    for b in bins {
-        let r = bench::run(&b, &o)?;
-        println!(
-            "{:<40} {:>10.1} {:>10.1} {:>9.2} {:>9.1}",
-            b.display()
-                .to_string()
-                .chars()
-                .rev()
-                .take(40)
-                .collect::<String>()
-                .chars()
-                .rev()
-                .collect::<String>(),
-            r.sent_bytes as f64 / 1e6,
-            r.min_client_bytes as f64 / 1e6,
-            r.cpu_seconds,
-            r.rss_kb as f64 / 1024.0
-        );
-        let _ = r.max_client_bytes;
+    // results[b] = (loss %, CPU s, RSS MB) per run
+    let mut results: Vec<Vec<(f64, f64, f64)>> = vec![Vec::new(); bins.len()];
+    for run in 1..=runs {
+        for (k, (name, path)) in bins.iter().enumerate() {
+            let r = bench::run(path, &o)?;
+            let sent = r.sent_bytes.max(1) as f64;
+            let loss = (1.0 - r.min_client_bytes as f64 / sent).max(0.0) * 100.0;
+            let rss = r.rss_kb as f64 / 1024.0;
+            println!(
+                "{run:<4} {name:<20} {:>10.1} {:>10.1} {loss:>7.2} {:>8.2} {rss:>8.1}",
+                r.sent_bytes as f64 / 1e6,
+                r.min_client_bytes as f64 / 1e6,
+                r.cpu_seconds
+            );
+            let _ = r.max_client_bytes;
+            results[k].push((loss, r.cpu_seconds, rss));
+        }
+    }
+    println!("\nmedian [min – max] over {runs} run(s)");
+    if markdown {
+        println!("\n| Binary | Loss % | CPU s | RSS MB |\n|---|---|---|---|");
+    }
+    for (k, (name, _)) in bins.iter().enumerate() {
+        let col = |f: fn(&(f64, f64, f64)) -> f64| {
+            let v: Vec<f64> = results[k].iter().map(f).collect();
+            stats(&v)
+        };
+        let (l, c, m) = (col(|r| r.0), col(|r| r.1), col(|r| r.2));
+        if markdown {
+            println!(
+                "| {name} | {:.2} [{:.2}–{:.2}] | {:.2} [{:.2}–{:.2}] | {:.1} [{:.1}–{:.1}] |",
+                l.0, l.1, l.2, c.0, c.1, c.2, m.0, m.1, m.2
+            );
+        } else {
+            println!(
+                "{name:<20} loss {:.2} % [{:.2}–{:.2}]  CPU {:.2} s [{:.2}–{:.2}]  RSS {:.1} MB [{:.1}–{:.1}]",
+                l.0, l.1, l.2, c.0, c.1, c.2, m.0, m.1, m.2
+            );
+        }
     }
     Ok(true)
 }
