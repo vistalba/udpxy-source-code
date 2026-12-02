@@ -72,7 +72,6 @@ Command line as in the original (`udpxy -h`, `udpxrec -h`). Environment variable
 | `UDPXY_DHOLD_TMOUT` | `1` | Default for `-H` |
 | `UDPXY_SSEL_TMOUT` | `1` | Seconds a connection may take to send its request |
 | `UDPXY_LQ_BACKLOG` | `16` | Listen backlog |
-| `UDPXY_RCV_LWMARK` | `0` | `SO_RCVLOWAT` of client sockets |
 | `UDPXY_TCP_NODELAY` | `1` | `TCP_NODELAY` on client sockets |
 | `UDPXY_SOCKBUF_LEN` / `UDPXREC_SOCKBUF_LEN` | 1 MiB / 64 KiB | Multicast receive buffer |
 | `UDPXY_SSOCKBUF_NOSYNC` / `UDPXY_DSOCKBUF_NOSYNC` | `0` | Do not resize the multicast / client socket buffer |

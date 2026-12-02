@@ -4,7 +4,6 @@
 //! Socket operations from `netop.c`, implemented with `rustix` (pure-Rust
 //! system calls, no C library).
 
-use crate::raw;
 use rustix::fd::{AsFd, OwnedFd};
 use rustix::net::sockopt::{self, Timeout};
 use rustix::net::{AddressFamily, SocketFlags, SocketType};
@@ -26,11 +25,6 @@ pub struct Reported;
 
 fn errno(e: rustix::io::Errno) -> i32 {
     e.raw_os_error()
-}
-
-/// `SO_RCVLOWAT` (rustix has no wrapper).
-pub fn set_rcvlowat(fd: impl AsFd, val: i32) -> io::Result<()> {
-    raw::setsockopt_int(fd.as_fd(), raw::SOL_SOCKET, raw::SO_RCVLOWAT, val)
 }
 
 /// `set_nblock(fd, set)`.
@@ -55,10 +49,10 @@ pub fn set_nblock(fd: impl AsFd, set: bool) -> Result<(), Reported> {
     })
 }
 
-/// `setup_listener`: non-blocking TCP listener with `SO_REUSEADDR` and
-/// `SO_RCVLOWAT = 10`. `ipaddr` empty = INADDR_ANY.
+/// `setup_listener`: non-blocking TCP listener with `SO_REUSEADDR`.
+/// `ipaddr` empty = INADDR_ANY. (The original also set `SO_RCVLOWAT = 10`;
+/// requests are collected until complete here, so it is not needed.)
 pub fn setup_listener(ipaddr: &str, port: u16, backlog: i32) -> Result<Socket, i32> {
-    const LOWMARK: i32 = 10;
     let addr = if ipaddr.is_empty() {
         Ipv4Addr::UNSPECIFIED
     } else {
@@ -77,13 +71,6 @@ pub fn setup_listener(ipaddr: &str, port: u16, backlog: i32) -> Result<Socket, i
     .map_err(fail)?;
     if let Err(e) = sockopt::set_socket_reuseaddr(&s, true) {
         mperror!(errno(e), "setup_listener: setsockopt SO_REUSEADDR");
-        return Err(ERR_INTERNAL);
-    }
-    if let Err(e) = set_rcvlowat(&s, LOWMARK) {
-        mperror!(
-            e.raw_os_error().unwrap_or(0),
-            "setup_listener: setsockopt SO_RCVLOWAT"
-        );
         return Err(ERR_INTERNAL);
     }
     rustix::net::bind(&s, &SocketAddrV4::new(addr, port)).map_err(fail)?;
@@ -259,6 +246,31 @@ pub fn peer_v4(s: impl AsFd) -> io::Result<SocketAddrV4> {
 pub fn accept(listener: impl AsFd) -> io::Result<Socket> {
     rustix::net::accept_with(listener, SocketFlags::CLOEXEC | SocketFlags::NONBLOCK)
         .map_err(io::Error::from)
+}
+
+/// Take the datagrams that are already queued on `fd` without waiting:
+/// datagram `i` goes to `data[slots[i].0 ..][.. slots[i].1]` (truncated to the
+/// slot size, like `read`), its length to `lens`. Stops at the first empty
+/// queue (`EAGAIN`) or error. Returns the number of datagrams taken.
+pub fn recv_queued(
+    fd: impl AsFd,
+    data: &mut [u8],
+    slots: &[(usize, usize)],
+    lens: &mut Vec<usize>,
+) -> usize {
+    let fd = fd.as_fd();
+    lens.clear();
+    for &(off, len) in slots {
+        let Some(slot) = data.get_mut(off..off + len) else {
+            break;
+        };
+        match rustix::net::recv(fd, slot, rustix::net::RecvFlags::DONTWAIT) {
+            Ok((n, _)) => lens.push(n),
+            Err(rustix::io::Errno::INTR) => continue,
+            Err(_) => break,
+        }
+    }
+    lens.len()
 }
 
 #[cfg(test)]

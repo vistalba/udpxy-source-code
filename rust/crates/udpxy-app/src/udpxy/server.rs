@@ -77,12 +77,11 @@ pub fn srv_loop(cfg: &Config, ipaddr: &str, port: u16, mcast_addr: &str) -> i32 
             return rc;
         }
     };
+    // The nice increment (-n) applies to the server and, inherited, to every
+    // relay process; set it while a negative value may still be allowed.
+    let _ = sys::set_nice(o.nice_incr);
     // Least privilege from here on (hardening; no effect for unprivileged users).
-    sys::drop_caps(if o.nice_incr < 0 {
-        CapabilitySet::SYS_NICE
-    } else {
-        CapabilitySet::empty()
-    });
+    sys::drop_caps(CapabilitySet::empty());
 
     tmlog!("Entering server loop [poll(2)]\n");
 
@@ -311,16 +310,6 @@ fn accept_requests(cfg: &Config, lsock: &Socket, asock: &mut Vec<Accepted>) {
                 break;
             }
         };
-        if cfg.opt.rcv_lwmark > 0 {
-            if let Err(e) = sock::set_rcvlowat(&s, cfg.opt.rcv_lwmark) {
-                mperror!(
-                    sys::errno_of(&e),
-                    "accept_requests: setsockopt SO_RCVLOWAT [{}]",
-                    cfg.opt.rcv_lwmark
-                );
-                continue;
-            }
-        }
         if cfg.opt.tcp_nodelay {
             if let Err(e) = sock::set_nodelay(&s) {
                 mperror!(sys::errno_of(&e), "accept_requests setsockopt TCP_NODELAY");
@@ -726,8 +715,6 @@ fn udp_relay(cfg: &Config, s: &Socket, ctx: &mut ServerCtx) -> i32 {
         rbuf_len: o.rbuf_len,
         rbuf_msgs: o.rbuf_msgs,
         dhold_tmout: o.dhold_tmout,
-        nice_incr: o.nice_incr,
-        nice_from: rustix::process::getpriority_process(None).unwrap_or(0),
         mcast_refresh: o.mcast_refresh,
         footer: o.h200_ftr.clone(),
         client: id,

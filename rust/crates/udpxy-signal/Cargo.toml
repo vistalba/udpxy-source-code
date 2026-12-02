@@ -1,0 +1,28 @@
+[package]
+name = "udpxy-signal"
+description = "The only unsafe code of udpxy-rust: blocking signals and reading them from a signalfd"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+rustix = { workspace = true }
+syscalls = { workspace = true }
+
+# Same lints as the workspace, except that `unsafe` is allowed here (and only
+# here): this crate is the single, audited place for it.
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+missing_docs = "deny"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+allow_attributes = "deny"
+undocumented_unsafe_blocks = "deny"

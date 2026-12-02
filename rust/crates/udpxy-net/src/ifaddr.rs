@@ -9,17 +9,9 @@ use udpxy_core::cstr;
 /// Size of the C address buffers (`IPADDR_STR_SIZE`).
 const IPADDR_STR_SIZE: usize = 16;
 
-/// IPv4 address of the interface `name` (`if2addr`), via `SIOCGIFADDR`.
+/// IPv4 address of the interface `name` (`if2addr`), read over rtnetlink.
 pub fn if2addr(name: &str) -> Option<Ipv4Addr> {
-    use rustix::fd::AsFd;
-    let s = rustix::net::socket_with(
-        rustix::net::AddressFamily::INET,
-        rustix::net::SocketType::DGRAM,
-        rustix::net::SocketFlags::CLOEXEC,
-        None,
-    )
-    .ok()?;
-    crate::raw::ifaddr_v4(s.as_fd(), name)
+    crate::netlink::interface_ipv4(name)
 }
 
 /// `get_ipv4_address`: an address as given (if `inet_aton` accepts it) or the

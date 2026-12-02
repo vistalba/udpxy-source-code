@@ -17,7 +17,7 @@ use super::ctx::TpsData;
 use super::server::{send_error, send_stream_ok};
 use crate::stream::{self, FdSource, IO_BLK, IO_ERR};
 use crate::sys;
-use rustix::fd::{AsFd, BorrowedFd, FromRawFd, OwnedFd};
+use rustix::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::ffi::OsString;
 use std::net::Ipv4Addr;
 use std::process::{Command, Stdio};
@@ -26,7 +26,6 @@ use udpxy_core::dstream::{self, DStream, Mode, ReadOpt};
 use udpxy_core::opt::{RLY_SOCK_TIMEOUT, UdpxyOpt, calc_buf_settings};
 use udpxy_core::util::{get_flagval, get_sizeval};
 use udpxy_core::{appinfo, log, mperror, tmlog};
-use udpxy_net::raw;
 use udpxy_net::sock::{self, Membership, Socket};
 
 /// Program name of a relay process.
@@ -47,9 +46,6 @@ pub struct Params {
     pub rbuf_len: isize,
     pub rbuf_msgs: i32,
     pub dhold_tmout: i64,
-    pub nice_incr: i32,
-    /// Nice value of the server when the relay was started.
-    pub nice_from: i32,
     pub mcast_refresh: u16,
     pub footer: String,
     /// Client id of the (first) client.
@@ -72,8 +68,6 @@ impl Params {
             format!("rbuf_len={}", self.rbuf_len),
             format!("rbuf_msgs={}", self.rbuf_msgs),
             format!("dhold={}", self.dhold_tmout),
-            format!("nice={}", self.nice_incr),
-            format!("nice_from={}", self.nice_from),
             format!("mrefresh={}", self.mcast_refresh),
             format!("client={}", self.client),
             format!("fanout={}", u8::from(self.fanout)),
@@ -113,8 +107,6 @@ impl Params {
             rbuf_len: take("rbuf_len")?.parse().ok()?,
             rbuf_msgs: take("rbuf_msgs")?.parse().ok()?,
             dhold_tmout: take("dhold")?.parse().ok()?,
-            nice_incr: take("nice")?.parse().ok()?,
-            nice_from: take("nice_from")?.parse().ok()?,
             mcast_refresh: take("mrefresh")?.parse().ok()?,
             footer: take("footer")?,
             client: take("client")?.parse().ok()?,
@@ -147,20 +139,8 @@ pub fn spawn(
         log::ChildSink::Inherit => cmd.stderr(Stdio::inherit()),
         log::ChildSink::File(f) => cmd.stderr(Stdio::from(f)),
     };
-    if p.nice_incr != 0 {
-        let incr = p.nice_incr;
-        // SAFETY: the closure runs between fork and exec in the child and only
-        // issues two raw system calls (getpriority/setpriority via rustix):
-        // no allocation, no locks, async-signal-safe. It runs before exec so
-        // the server's CAP_SYS_NICE (kept for a negative -n) still applies,
-        // exactly like `nice()` in the forked child of the original.
-        unsafe {
-            cmd.pre_exec(move || {
-                let _ = sys::nice(incr);
-                Ok(())
-            });
-        }
-    }
+    // the daemon marker of the server is not passed on
+    cmd.env_remove(sys::DAEMON_ENV);
     let child = cmd.spawn()?;
     // The pid is reaped with waitpid(-1) by the server loop.
     i32::try_from(child.id()).map_err(|_| std::io::Error::from_raw_os_error(sys::EINVAL))
@@ -178,7 +158,6 @@ pub fn main(args: &[OsString]) -> i32 {
     opt.rbuf_len = p.rbuf_len;
     opt.rbuf_msgs = p.rbuf_msgs;
     opt.dhold_tmout = p.dhold_tmout;
-    opt.nice_incr = p.nice_incr;
     opt.mcast_refresh = p.mcast_refresh;
     let cfg = Config {
         opt,
@@ -195,13 +174,21 @@ pub fn main(args: &[OsString]) -> i32 {
     // No signal handling: SIGTERM/SIGQUIT/SIGINT (default action) end the
     // relay at once; the kernel closes both sockets and drops the multicast
     // membership. The blocking read stays a single system call per wakeup.
-    // SAFETY: the server set up descriptor 0 as this client's connection or,
-    // for a fan-out relay, as the control socket (and 1 as the statistics pipe
-    // with -S); nothing else in this process uses the standard input/output
-    // streams, so taking ownership is exclusive.
-    let fd0 = unsafe { OwnedFd::from_raw_fd(0) };
-    // SAFETY: see above.
-    let stats = p.tpstat.then(|| unsafe { OwnedFd::from_raw_fd(1) });
+    // The server set up descriptor 0 as this client's connection or, for a
+    // fan-out relay, as the control socket (and 1 as the statistics pipe with
+    // -S). Duplicates are used; the originals close when the process exits.
+    let fd0 = match std::io::stdin().as_fd().try_clone_to_owned() {
+        Ok(fd) => fd,
+        Err(e) => {
+            mperror!(sys::errno_of(&e), "relay: dup(0)");
+            return 3;
+        }
+    };
+    let stats = if p.tpstat {
+        std::io::stdout().as_fd().try_clone_to_owned().ok()
+    } else {
+        None
+    };
     let rc = if p.fanout {
         super::fanout::run(&cfg, &p, fd0, stats)
     } else {
@@ -326,18 +313,6 @@ pub(super) fn sync_dsockbuf_len(cfg: &Config, msock: &Socket, dsock: &OwnedFd) -
     0
 }
 
-/// Apply/report the nice increment (set by the server before `exec`).
-pub(super) fn report_nice(p: &Params) {
-    if p.nice_incr == 0 {
-        return;
-    }
-    let target = sys::nice_target(p.nice_from, p.nice_incr);
-    match rustix::process::getpriority_process(None) {
-        Ok(cur) if cur == target => tmlog!("Nice value incremented by {}\n", p.nice_incr),
-        _ => mperror!(rustix::io::Errno::PERM.raw_os_error(), "set_nice: nice"),
-    }
-}
-
 /// `relay_traffic`: the hot loop.
 fn relay_traffic(
     cfg: &Config,
@@ -358,7 +333,6 @@ fn relay_traffic(
     tmlog!("Data buffer will hold up to [{nmsgs}] messages\n");
     let mode = if p.rtp { Mode::Rtp } else { Mode::Udp };
     let mut ds = DStream::new(mode, usize::try_from(nmsgs).unwrap_or(1));
-    report_nice(p);
 
     let mut rc = sock::set_timeouts(Some(msock), Some(dsock), rcv_tmout, snd_tmout)
         .err()
@@ -460,15 +434,15 @@ pub(super) const BATCH_EXTRA: usize = 16 * dstream::MAX_DATAGRAM;
 const BATCH_MAX: usize = 64;
 
 /// Opportunistic batching for the default `-R 1`: after the blocking read of
-/// one datagram, the datagrams that are *already queued* are taken with one
-/// `recvmmsg(MSG_DONTWAIT)` and written together. No datagram waits longer
+/// one datagram, the datagrams that are *already queued* are taken with
+/// non-blocking `recv` calls and written together with one `writev`. No datagram waits longer
 /// than before; each one is truncated to exactly the length the C code reads
 /// for a new batch, so the byte stream sent to the client is identical.
 #[derive(Default)]
 pub(super) struct Drainer {
     segs: Vec<(usize, usize)>,
     slots: Vec<(usize, usize)>,
-    batch: raw::Batch,
+    lens: Vec<usize>,
 }
 
 impl Drainer {
@@ -496,10 +470,10 @@ impl Drainer {
         self.slots.clear();
         self.slots
             .extend((0..k).map(|i| (first + i * limit, limit)));
-        let got = raw::recv_batch(fd, data, &self.slots, &mut self.batch).unwrap_or(0);
+        let got = sock::recv_queued(fd, data, &self.slots, &mut self.lens);
         for i in 0..got {
             let (off, _) = self.slots[i];
-            let len = self.batch.lens[i];
+            let len = self.lens[i];
             if len == 0 {
                 continue; // empty datagram: skipped
             }
@@ -635,8 +609,6 @@ mod tests {
             rbuf_len: 2048,
             rbuf_msgs: -1,
             dhold_tmout: 1,
-            nice_incr: -3,
-            nice_from: 0,
             mcast_refresh: 60,
             client: 9,
             fanout: true,

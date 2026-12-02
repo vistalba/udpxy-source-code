@@ -5,14 +5,13 @@
 //! signals through `signalfd`, waiting with `poll`, child processes,
 //! daemon mode, pidfile, nice value and Linux capabilities.
 //!
-//! System calls go through `rustix` (linux_raw backend) and, for the two that
-//! `rustix` does not wrap (`rt_sigprocmask`, `signalfd4`), the `syscalls`
-//! crate. No signal handler is ever installed: the signals the program reacts
-//! to are blocked and read from a `signalfd`, so there is no async-signal
-//! context and no `unsafe` handler code at all.
+//! System calls go through `rustix` (linux_raw backend); the signalfd comes
+//! from `udpxy-signal`, the only crate with `unsafe` code. No signal handler
+//! is ever installed: the signals the program reacts to are blocked and read
+//! from a `signalfd`, so there is no async-signal context at all.
 
 use rustix::event::{PollFd, PollFlags, Timespec};
-use rustix::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
+use rustix::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd};
 use rustix::io::Errno;
 use rustix::process::{Pid, Signal, WaitOptions};
 use rustix::thread::CapabilitySet;
@@ -20,15 +19,10 @@ use std::io;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
-use syscalls::{Sysno, syscall};
 use udpxy_core::mperror;
+use udpxy_signal::SignalFd;
 
-// Signal numbers (identical on x86_64, aarch64 and arm).
-pub const SIGHUP: i32 = 1;
-pub const SIGINT: i32 = 2;
-pub const SIGQUIT: i32 = 3;
-pub const SIGTERM: i32 = 15;
-pub const SIGCHLD: i32 = 17;
+pub use udpxy_signal::{SIGCHLD, SIGHUP, SIGINT, SIGQUIT, SIGTERM};
 
 // errno values used for decisions (asm-generic, identical on all targets).
 pub const EINTR: i32 = 4;
@@ -43,7 +37,7 @@ static QUIT: AtomicBool = AtomicBool::new(false);
 pub static CHILD_EXIT: AtomicBool = AtomicBool::new(false);
 
 /// The process' `signalfd` (created by [`init_signals`]).
-static SIGFD: OnceLock<OwnedFd> = OnceLock::new();
+static SIGFD: OnceLock<SignalFd> = OnceLock::new();
 
 pub fn must_quit() -> bool {
     QUIT.load(Ordering::SeqCst)
@@ -58,53 +52,13 @@ pub fn errno_of(e: &io::Error) -> i32 {
     e.raw_os_error().unwrap_or(0)
 }
 
-fn sigmask(signals: &[i32]) -> u64 {
-    signals
-        .iter()
-        .filter(|&&s| (1..=64).contains(&s))
-        .fold(0u64, |m, &s| m | (1u64 << (s - 1)))
-}
-
-fn to_io(e: syscalls::Errno) -> io::Error {
-    io::Error::from_raw_os_error(e.into_raw())
-}
-
-/// Block `signals` and route them to a `signalfd` (`SFD_CLOEXEC |
-/// SFD_NONBLOCK`). Child processes start with an empty mask (the standard
+/// Block `signals` and route them to a `signalfd` (close-on-exec,
+/// non-blocking). Child processes start with an empty mask (the standard
 /// library resets it before `exec`).
 pub fn init_signals(signals: &[i32]) -> io::Result<()> {
-    const SIG_BLOCK: usize = 0;
-    const SFD_FLAGS: usize = 0o2_000_000 | 0o4_000; // O_CLOEXEC | O_NONBLOCK
-    let mask = sigmask(signals);
-    let size = std::mem::size_of::<u64>();
-    // SAFETY: `mask` is a live kernel sigset (64 bits, `size` bytes) that the
-    // kernel only reads; no old mask is requested (null pointer).
-    unsafe {
-        syscall!(
-            Sysno::rt_sigprocmask,
-            SIG_BLOCK,
-            &mask as *const u64,
-            0usize,
-            size
-        )
-    }
-    .map_err(to_io)?;
-    // SAFETY: as above; -1 asks for a new descriptor.
-    let fd = unsafe {
-        syscall!(
-            Sysno::signalfd4,
-            usize::MAX,
-            &mask as *const u64,
-            size,
-            SFD_FLAGS
-        )
-    }
-    .map_err(to_io)?;
-    let raw = i32::try_from(fd).map_err(|_| io::Error::from_raw_os_error(EINVAL))?;
-    // SAFETY: the kernel just returned this new descriptor; nothing else owns it.
-    let owned = unsafe { OwnedFd::from_raw_fd(raw) };
+    let fd = SignalFd::open(signals)?;
     // A second call (never made) would keep the first descriptor.
-    let _ = SIGFD.set(owned);
+    let _ = SIGFD.set(fd);
     Ok(())
 }
 
@@ -115,20 +69,12 @@ pub fn signal_fd() -> Option<BorrowedFd<'static>> {
 
 /// Read all pending signals and update the quit / child flags.
 pub fn drain_signals() {
-    let Some(fd) = signal_fd() else { return };
-    // struct signalfd_siginfo is 128 bytes; ssi_signo is the first u32.
-    let mut buf = [0u8; 128 * 8];
-    while let Ok(n) = rustix::io::read(fd, &mut buf) {
-        if n == 0 {
-            break;
-        }
-        for rec in buf[..n].chunks_exact(128) {
-            let signo = i32::from_ne_bytes([rec[0], rec[1], rec[2], rec[3]]);
-            match signo {
-                SIGCHLD => CHILD_EXIT.store(true, Ordering::SeqCst),
-                SIGTERM | SIGQUIT | SIGINT => request_quit(),
-                _ => {}
-            }
+    let Some(fd) = SIGFD.get() else { return };
+    for signo in fd.read_pending() {
+        match signo {
+            SIGCHLD => CHILD_EXIT.store(true, Ordering::SeqCst),
+            SIGTERM | SIGQUIT | SIGINT => request_quit(),
+            _ => {}
         }
     }
 }
@@ -298,7 +244,7 @@ pub fn set_nice(val: i32) -> Result<(), i32> {
 }
 
 /// Environment marker of the re-executed daemon process.
-const DAEMON_ENV: &str = "UDPXY_INTERNAL_DAEMON";
+pub const DAEMON_ENV: &str = "UDPXY_INTERNAL_DAEMON";
 
 /// Path of the running executable for re-execution (`/proc/self/exe` keeps
 /// working even if the file was replaced on disk).
@@ -319,9 +265,8 @@ pub fn daemonize(args: &[std::ffi::OsString]) -> i32 {
     use std::os::unix::process::CommandExt;
     use std::process::{Command, Stdio};
     if std::env::var_os(DAEMON_ENV).is_some() {
-        // SAFETY: the process is single-threaded (ADR-002); no other code
-        // reads or writes the environment concurrently.
-        unsafe { std::env::remove_var(DAEMON_ENV) };
+        // The marker stays in this process' environment (removing it would
+        // need `unsafe`); relay processes are started without it.
         if let Err(e) = rustix::process::setsid() {
             mperror!(e.raw_os_error(), "daemonize: setsid");
             return -1;
@@ -457,11 +402,5 @@ mod tests {
         assert_eq!(nice_target(15, 10), 19);
         assert_eq!(nice_target(0, -30), -20);
         assert_eq!(nice_target(3, 100), 19);
-    }
-
-    #[test]
-    fn sigmask_bits() {
-        assert_eq!(sigmask(&[SIGHUP]), 1);
-        assert_eq!(sigmask(&[SIGTERM, SIGCHLD]), (1 << 14) | (1 << 16));
     }
 }

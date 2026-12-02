@@ -422,7 +422,6 @@ pub fn run(cfg: &Config, p: &Params, ctl: OwnedFd, stats: Option<OwnedFd>) -> i3
         let _ = sock::set_nblock(s, true);
     }
     let _ = sock::set_nblock(&ctl, true);
-    relay::report_nice(p);
     let m = Membership {
         group: p.group,
         ifaddr: p.ifaddr,

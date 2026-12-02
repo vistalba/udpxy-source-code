@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/udpxy-core", "crates/udpxy-net", "crates/udpxy-app", "crates/udpxy-parity", "crates/xtask"]
+members = ["crates/udpxy-core", "crates/udpxy-net", "crates/udpxy-app", "crates/udpxy-parity", "crates/udpxy-signal", "crates/xtask"]
 
 [workspace.package]
 version = "1.0.25"
@@ -17,6 +17,8 @@ rustix = { version = "1.1", default-features = false, features = ["std", "net", 
 syscalls = { version = "0.8", default-features = false, features = ["x86_64", "aarch64", "arm"] }
 
 [workspace.lints.rust]
+# No unsafe code anywhere except the crate udpxy-signal (own [lints] table).
+unsafe_code = "forbid"
 unsafe_op_in_unsafe_fn = "deny"
 
 [workspace.lints.clippy]

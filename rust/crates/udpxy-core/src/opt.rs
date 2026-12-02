@@ -15,7 +15,6 @@ pub const DEFAULT_CACHE_LEN: isize = 2 * 1024;
 pub const DEFAULT_MCAST_REFRESH: u16 = 0;
 pub const MIN_SOCKBUF_LEN: usize = 64 * 1024;
 pub const LQ_BACKLOG: i64 = 16;
-pub const RCV_LWMARK: i64 = 0;
 pub const RLY_SOCK_TIMEOUT: i64 = 5;
 pub const SRVSOCK_TIMEOUT: i64 = 1;
 pub const SSEL_TIMEOUT: i64 = 1;
@@ -41,7 +40,6 @@ pub struct UdpxyOpt {
     pub sw_tmout: i64,
     pub ssel_tmout: i64,
     pub lq_backlog: i32,
-    pub rcv_lwmark: i32,
     pub nosync_sbuf: bool,
     pub nosync_dbuf: bool,
     /// Extra header line(s) for HTTP 200 (`UDPXY_HTTP200_FTR_LN` / `_FILE`).
@@ -78,7 +76,6 @@ impl UdpxyOpt {
             sw_tmout: get_timeval("UDPXY_SWRITE_TMOUT", SRVSOCK_TIMEOUT),
             ssel_tmout: get_timeval("UDPXY_SSEL_TMOUT", SSEL_TIMEOUT),
             lq_backlog: get_sizeval("UDPXY_LQ_BACKLOG", LQ_BACKLOG) as i32,
-            rcv_lwmark: get_sizeval("UDPXY_RCV_LWMARK", RCV_LWMARK) as i32,
             nosync_sbuf: (get_flagval("UDPXY_SSOCKBUF_NOSYNC", 0) as u16) != 0,
             nosync_dbuf: (get_flagval("UDPXY_DSOCKBUF_NOSYNC", 0) as u16) != 0,
             h200_ftr: ftr,

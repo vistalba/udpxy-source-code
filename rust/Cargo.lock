@@ -407,9 +407,9 @@ version = "1.0.25"
 dependencies = [
  "proptest",
  "rustix",
- "syscalls",
  "udpxy-core",
  "udpxy-net",
+ "udpxy-signal",
 ]
 
 [[package]]
@@ -427,7 +427,6 @@ name = "udpxy-net"
 version = "1.0.25"
 dependencies = [
  "rustix",
- "syscalls",
  "udpxy-core",
 ]
 
@@ -440,6 +439,14 @@ dependencies = [
  "serde",
  "sha2",
  "toml",
+]
+
+[[package]]
+name = "udpxy-signal"
+version = "1.0.25"
+dependencies = [
+ "rustix",
+ "syscalls",
 ]
 
 [[package]]
