@@ -149,7 +149,10 @@ pub fn mcast_sender() -> Result<UdpSocket, String> {
 pub fn wait_port(port: u16, timeout: Duration) -> Result<(), String> {
     let end = Instant::now() + timeout;
     while Instant::now() < end {
-        if TcpStream::connect((Ipv4Addr::LOCALHOST, port)).is_ok() {
+        // ignore a TCP self-connect (no listener yet, ephemeral port)
+        if TcpStream::connect((Ipv4Addr::LOCALHOST, port))
+            .is_ok_and(|c| c.local_addr().ok() != c.peer_addr().ok())
+        {
             return Ok(());
         }
         std::thread::sleep(Duration::from_millis(100));

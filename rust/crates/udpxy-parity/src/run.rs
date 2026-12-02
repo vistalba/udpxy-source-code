@@ -236,7 +236,11 @@ fn free_port() -> Result<u16, String> {
 fn wait_listening(port: u16, child: &mut Child) -> Result<(), String> {
     let start = Instant::now();
     loop {
-        if TcpStream::connect((LOCALHOST, port)).is_ok() {
+        // A connect to a free port in the ephemeral range can succeed by
+        // connecting the socket to itself (TCP self-connect): not the server.
+        let listening = TcpStream::connect((LOCALHOST, port))
+            .is_ok_and(|c| c.local_addr().ok() != c.peer_addr().ok());
+        if listening {
             // The probe connection is closed right away; give the server a moment
             // to drop it so it does not count against anything.
             std::thread::sleep(Duration::from_millis(100));
