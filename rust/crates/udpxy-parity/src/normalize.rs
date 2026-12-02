@@ -14,6 +14,9 @@ struct Rules {
     logstamp: Regex,
     httpdate: Regex,
     clen: Regex,
+    modern_pid: Regex,
+    modern_peer: Regex,
+    mbit: Regex,
 }
 
 fn rules() -> Result<&'static Rules, String> {
@@ -36,6 +39,10 @@ fn rules() -> Result<&'static Rules, String> {
             httpdate: re(r"[A-Z][a-z]{2}, \d\d [A-Z][a-z]{2} \d{4} \d\d:\d\d:\d\d GMT")?,
             // status page length depends on PID / port digits
             clen: re(r"(Content-Type: text/html; charset=utf-8\\r\nContent-Length: )\d+")?,
+            // modern status page: process ids, client peer ports, throughput
+            modern_pid: re(r#"(class="pid">)\d+(<)"#)?,
+            modern_peer: re(r#"(class="peer">[\d.]+:)\d+(<)"#)?,
+            mbit: re(r"\d+\.\d\d Mbit/s")?,
             logstamp: re(r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{6} [^\t\n]*\t[^\t\n]*\t")?,
         })
     })
@@ -57,6 +64,12 @@ pub fn text(s: &str, http_port: Option<u16>, out: Option<&str>) -> Result<String
         .replace_all(&s, "${1}[PID]${2}[PEERPORT]${3}")
         .into_owned();
     s = r.tput.replace_all(&s, "[TPUT] Kb/sec").into_owned();
+    s = r.modern_pid.replace_all(&s, "${1}[PID]${2}").into_owned();
+    s = r
+        .modern_peer
+        .replace_all(&s, "${1}[PEERPORT]${2}")
+        .into_owned();
+    s = r.mbit.replace_all(&s, "[TPUT] Mbit/s").into_owned();
     if let Some(p) = http_port {
         s = s.replace(&format!(":{p}"), ":[PORT]");
     }

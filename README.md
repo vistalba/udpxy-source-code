@@ -11,7 +11,7 @@ Pavel V. Cherenkov. Licensed under the GPL, version 3 or later (see [License](#l
   `UDPXY_COMPAT=legacy` reproduces the original byte for byte.
 * A channel watched by several clients is received and processed **once** (fan-out);
   a slow client never delays the others.
-* No C code, no C library calls; runtime image `FROM scratch`, about 1.3 MB (binary + license texts).
+* No C code, no C library calls; runtime image `FROM scratch`, about 3 MB (binary, time zone data, license texts).
 * Tested against 115 cases recorded from the C original (legacy mode), 155 cases of
   the default behaviour and real players (Plex/Jellyfin ffmpeg patterns, VLC, iOS,
   browser).
@@ -40,8 +40,8 @@ Platforms: `linux/amd64`, `linux/arm64`, `linux/arm/v7`.
   right after binding. `--user 0` restores root (needed for a negative `-n` or
   root-owned log/recording paths).
 * Recommended hardening (port ≥ 1024): `--read-only --cap-drop ALL --security-opt no-new-privileges`.
-* Time zone: `TZ` (e.g. `TZ=CET-1CEST,M3.5.0,M10.5.0/3`) or mount `/etc/localtime:ro`;
-  default UTC.
+* Time zone: `TZ=Europe/Zurich` (zone names and POSIX rules work) or mount
+  `/etc/localtime:ro`; default UTC.
 * Health check built in (`GET /status/`); `docker stop` takes well under a second.
 * `udpxrec` is in the image too: `docker run --rm --network host --entrypoint udpxrec …`.
 
@@ -77,6 +77,15 @@ Command line as in the original (`udpxy -h`, `udpxrec -h`). Environment variable
 
 Flag variables accept `1/0`, `yes/no`, `on/off`, `true/false` (legacy mode: numbers only).
 Authentication is not part of udpxy: put a reverse proxy (e.g. Basic Auth) in front if needed.
+
+## Status page
+
+`/status/` shows the server, every channel with its clients (address, process,
+throughput with `-S`, URL tail) and a restart button. It is responsive (phone and
+desktop), follows the system's light/dark setting and reloads every 5 s. It uses no
+JavaScript and is sent with a strict Content-Security-Policy, `X-Frame-Options: DENY`,
+`X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`.
+`UDPXY_COMPAT=legacy` serves the original page.
 
 ## Differences to the original (modern mode)
 

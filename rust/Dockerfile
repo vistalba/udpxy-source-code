@@ -24,6 +24,8 @@ RUN case "${TARGETPLATFORM:-linux/amd64}" in \
     esac \
  && echo "$t" > /rust-target \
  && rustup target add "$t"
+# IANA time zone database (data only), so TZ=Europe/Zurich works.
+RUN apk add --no-cache tzdata
 WORKDIR /src
 COPY rust/Cargo.toml rust/Cargo.lock rust/clippy.toml ./
 COPY rust/.cargo ./.cargo
@@ -39,7 +41,8 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
  && env "CARGO_TARGET_${T}_LINKER=rust-lld" "CARGO_TARGET_${H}_LINKER=rust-lld" \
       cargo build --release --locked -p udpxy-app --target "$t" \
  && env "CARGO_TARGET_${H}_LINKER=rust-lld" cargo build --release --locked -p xtask \
- && mkdir -p /out/usr/local/bin \
+ && mkdir -p /out/usr/local/bin /out/usr/share \
+ && cp -r /usr/share/zoneinfo /out/usr/share/zoneinfo \
  && cp "target/$t/release/udpxy" /out/usr/local/bin/udpxy \
  && ln -s udpxy /out/usr/local/bin/udpxrec \
  && ln -s udpxy /out/usr/local/bin/udpxy-healthcheck \

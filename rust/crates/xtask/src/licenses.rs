@@ -113,6 +113,8 @@ pub fn write(out: &str, target: Option<&str>) -> Result<(), String> {
         txt,
         "\n\n### Rust standard library — MIT OR Apache-2.0\n\n\
          Copyright (c) The Rust Project Contributors\n\n--- MIT ---\n{mit}\n--- Apache-2.0 ---\n{apache}\n\
+         \n\n### IANA time zone database (/usr/share/zoneinfo) — public domain\n\n\
+         Data from https://www.iana.org/time-zones; in the public domain.\n\
          \n\n### musl libc (statically linked by the Rust standard library) — MIT\n\n\
          Copyright (C) 2005-2020 Rich Felker, et al.\n\n{mit}\n"
     );

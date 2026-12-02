@@ -632,15 +632,19 @@ fn report_status(s: &Socket, ctx: &ServerCtx, page: Page, head_only: bool) -> i3
     };
     let fd = s.as_fd();
     if compat::modern() {
-        let html = statuspage::render_html(&info, page);
-        let mut msg = http::response_head(
-            200,
-            &[
-                ("Content-Type", "text/html; charset=utf-8".to_owned()),
-                ("Content-Length", html.len().to_string()),
-                ("Cache-Control", "no-store".to_owned()),
-            ],
+        let html = statuspage::render_modern(&info, page);
+        let mut headers = vec![
+            ("Content-Type", "text/html; charset=utf-8".to_owned()),
+            ("Content-Length", html.len().to_string()),
+            ("Cache-Control", "no-store".to_owned()),
+            ("Content-Security-Policy", statuspage::MODERN_CSP.to_owned()),
+        ];
+        headers.extend(
+            statuspage::MODERN_HEADERS
+                .iter()
+                .map(|&(k, v)| (k, v.to_owned())),
         );
+        let mut msg = http::response_head(200, &headers);
         if !head_only {
             msg.push_str(&html);
         }

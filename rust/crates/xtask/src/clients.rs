@@ -313,7 +313,7 @@ fn run_matrix(image: Option<&str>, g: &mut Guard) -> Result<(), String> {
         std::thread::sleep(Duration::from_secs(7));
         util::get(PORT, "/status/", "", 1 << 20, t).and_then(|r| {
             ensure(
-                String::from_utf8_lossy(&r.body).contains("<td>0</td>"),
+                String::from_utf8_lossy(&r.body).contains("No active clients."),
                 || "clients still listed".to_owned(),
             )
         })

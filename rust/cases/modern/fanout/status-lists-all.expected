@@ -24,108 +24,67 @@ Date: [HTTPDATE]\r
 Content-Type: text/html; charset=utf-8\r
 Content-Length: [LEN]\r
 Cache-Control: no-store\r
+Content-Security-Policy: default-src 'none'; style-src 'sha256-o9rVBPMmtTZAOnh/kJt0SbqR7hGbxFqDFff7MKyBq2I='; form-action 'self'; frame-ancestors 'none'; base-uri 'none'\r
+X-Content-Type-Options: nosniff\r
+Referrer-Policy: no-referrer\r
+X-Frame-Options: DENY\r
 Connection: close\r
 \r
-<html>
+<!DOCTYPE html>
+<html lang="en">
 <head>
-<style type="text/css">
-h1 {
-    margin: 0;
-    padding: 1em 0.5em 0.5em;
-    font-size: 120%;
-    letter-spacing:0.1em;
-    font-family: serif; 
-}
-h3{
-    margin: 1em 0 0;
-    font-weight:bold;
-    font-size: 110%;
-    letter-spacing:0.1em;
-}
-table {
-    margin:0.5em auto 0.2em auto;
-    padding:0;
-    background:#fff;
-    font-size: 100%;
-    border-collapse:collapse;
-}
-th {
-    font-weight:bold;
-    font-size: 110%;
-    border: 1px solid #333;
-    padding: 0.5em 0.5em 0.2em;
-}
-td {
-    border: 1px solid #333;
-    padding: 0.2em 0.5em;
-}
-.proctabl th {
-    background: #FFF;
-    color:#000;
-}
-.proctabl tr.uneven{
-    background: #dde;
-}
-#bodyCon{
-    margin:0;
-    padding:0;
-    border: 1px solid #334;
-    width: 750px;
-    font: 90% Arial, sans-serif;
-    text-align:center;
-}
-#pgCont {
-    margin: 1em;
-    padding: 2em 2em 0.5em;
-}
-#footer {
-    margin: 2em 0 0.5em;
-    font-size: 80%;
-    color:#555;
-    letter-spacing:0.1em;
-    font-family: Verdana,Arial,sans-serif;
-}
-</style>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta http-equiv="refresh" content="5">
+<title>udpxy status</title>
+<style>:root{--bg:#f6f7f9;--fg:#1c1d21;--muted:#5d616b;--card:#fff;--line:#e2e4e9;--accent:#0b62c4;--warn:#b3261e}@media (prefers-color-scheme:dark){:root{--bg:#121316;--fg:#e9eaee;--muted:#9fa3ad;--card:#1b1d22;--line:#2d3038;--accent:#79aefc;--warn:#f28b82}}*{box-sizing:border-box}body{margin:0;font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--fg)}header,main,footer{max-width:960px;margin:0 auto;padding:0 16px}header{padding-top:24px}h1{font-size:1.5rem;margin:0}h2{font-size:1.05rem;margin:28px 0 10px}h3{font-size:1rem;margin:0 0 8px;font-variant-numeric:tabular-nums}.sub,.empty,footer,.badge{color:var(--muted)}.sub{margin:4px 0 0;font-size:.9rem}.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px 16px;margin-bottom:12px}.kv{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin:0}.kv dt{font-size:.8rem;color:var(--muted)}.kv dd{margin:0;font-weight:600;font-variant-numeric:tabular-nums}form{margin:12px 0 0}button{font:inherit;color:var(--warn);background:transparent;border:1px solid var(--warn);border-radius:8px;padding:6px 14px;cursor:pointer}button:hover,button:focus-visible{background:var(--warn);color:var(--card)}.badge{font-size:.8rem;font-weight:500;margin-left:6px}table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}th,td{text-align:left;padding:6px 8px;border-top:1px solid var(--line);overflow-wrap:anywhere}th{font-size:.8rem;color:var(--muted);font-weight:500;border-top:0}code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.9em}ul{padding-left:18px;margin:0}li{margin:4px 0}a{color:var(--accent)}footer{font-size:.8rem;padding-top:16px;padding-bottom:24px;margin-top:32px;border-top:1px solid var(--line)}@media (max-width:600px){thead{display:none}tr{display:block;border-top:1px solid var(--line);padding:6px 0}td{display:flex;justify-content:space-between;gap:12px;border:0;padding:2px 0}td::before{content:attr(data-label);color:var(--muted)}}</style>
 </head>
 <body>
-<div id="bodyCon">
-<h1>udpxy status:</h1>
-<div id="pgCont">
-<table cellspacing="0">
-<tr>
-    <th>Server Process ID</th>
-    <th>Accepting clients on</th>
-    <th>Multicast address</th>
-    <th>Active clients</th>
-</tr>
-<tr>
-    <td>[PID]</td>
-    <td>127.0.0.1:[PORT]</td>
-    <td>127.0.0.1</td>
-    <td>2</td>
-</tr>
-</table>
-<form action="../restart/" method="get">
-<input type="submit" value="Restart">
-</form>
-
-<h3>Active clients:</h3>
-<table cellspacing="0" class="proctabl">
-<tr><th>Process ID</th><th>Source</th><th>Destination</th><th>Throughput</th></tr>
-<tr><td>[PID]</td><td>127.0.0.1:[PEERPORT]</td><td>239.10.40.1:7400</td><td>N/A</td></tr>
-<tr class="uneven"><td>[PID]</td><td>127.0.0.1:[PEERPORT]</td><td>239.10.40.1:7400</td><td>N/A</td></tr>
-</table>
-<h3>Available HTTP requests:</h3>
-<table cellspacing="0">
-<tr><th>Request template</th><th>Function</th></tr>
-<tr><td><small>http://<i>address:port</i>/udp/<i>mcast_addr:mport/</i></small></td>
-<td>Relay multicast traffic from mcast_addr:mport</td></tr><tr><td><small>http://<i>address:port</i>/udp/<i>source_addr@mcast_addr:mport/</i></small></td>
-<td>Relay SSM traffic from source_addr@mcast_addr:mport</td></tr><tr><td><small>http://<i>address:port</i>/status/</small></td><td>Display udpxy status</td></tr>
-<tr><td><small>http://<i>address:port</i>/restart/</small></td><td>Restart udpxy</td></tr>
-</table>
+<header>
+<h1>udpxy status</h1>
+<p class="sub">[DATE] \xc2\xb7 refreshes every 5 s</p>
+</header>
+<main>
+<section aria-labelledby="srv">
+<h2 id="srv">Server</h2>
+<div class="card">
+<dl class="kv">
+<div><dt>Process</dt><dd class="pid">[PID]</dd></div>
+<div><dt>Listening on</dt><dd>127.0.0.1:[PORT]</dd></div>
+<div><dt>Multicast interface</dt><dd>127.0.0.1</dd></div>
+<div><dt>Clients</dt><dd>2 of 3</dd></div>
+<div><dt>Channels</dt><dd>1</dd></div>
+</dl>
+<form action="../restart/" method="get"><button type="submit">Restart (disconnects all clients)</button></form>
 </div>
-<div id="footer">udpxy v. 1.0 (Build 25) standard - [[DATE]]<br>udpxy and udpxrec are Copyright (C) 2008-2018 Pavel V. Cherenkov and licensed under GNU GPLv3</div>
+</section>
+<section aria-labelledby="ch">
+<h2 id="ch">Channels</h2>
+<article class="card">
+<h3>239.10.40.1:7400<span class="badge">2 clients</span></h3>
+<table>
+<thead><tr><th scope="col">Client</th><th scope="col">Process</th><th scope="col">Throughput</th><th scope="col">URL tail</th></tr></thead>
+<tbody>
+<tr><td data-label="Client" class="peer">127.0.0.1:[PEERPORT]</td><td data-label="Process" class="pid">[PID]</td><td data-label="Throughput">\xe2\x80\x93</td><td data-label="URL tail"></td></tr>
+<tr><td data-label="Client" class="peer">127.0.0.1:[PEERPORT]</td><td data-label="Process" class="pid">[PID]</td><td data-label="Throughput">\xe2\x80\x93</td><td data-label="URL tail"></td></tr>
+</tbody>
+</table>
+</article>
+</section>
+<section aria-labelledby="use">
+<h2 id="use">Usage</h2>
+<div class="card">
+<ul>
+<li><code>/udp/<i>group</i>:<i>port</i>/</code> relay a multicast channel</li>
+<li><code>/udp/<i>source</i>@<i>group</i>:<i>port</i>/</code> relay a source-specific (SSM) channel</li>
+<li><code>/rtp/<i>group</i>:<i>port</i>/</code> relay an RTP channel (headers removed)</li>
+<li><code>/status/</code> this page \xc2\xb7 <code>/restart/</code> disconnect all clients</li>
+</ul>
 </div>
+</section>
+</main>
+<footer>udpxy-rust 1.0-25.2 \xc2\xb7 Rust port \xc2\xa9 2026 vistalba \xc2\xb7 based on udpxy \xc2\xa9 2008\xe2\x80\x932018 Pavel V. Cherenkov \xc2\xb7 GPL-3.0-or-later \xc2\xb7 <a href="https://github.com/vistalba/udpxy-source-code" rel="noopener noreferrer">source</a></footer>
 </body>
 </html>
 

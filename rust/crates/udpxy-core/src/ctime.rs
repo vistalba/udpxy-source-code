@@ -45,7 +45,24 @@ pub struct Tm {
 /// The local time zone: `TZ`, else `/etc/localtime`, else UTC (pure Rust, tz-rs).
 fn zone() -> Option<&'static tz::TimeZone> {
     static ZONE: OnceLock<Option<tz::TimeZone>> = OnceLock::new();
-    ZONE.get_or_init(|| tz::TimeZone::local().ok()).as_ref()
+    ZONE.get_or_init(|| {
+        let tz = std::env::var("TZ").ok();
+        zone_from(tz.as_deref())
+    })
+    .as_ref()
+}
+
+/// The local time zone like musl: `TZ` unset → `/etc/localtime`; `TZ` set →
+/// a zone name (`Europe/Zurich`, `:Europe/Zurich`, `/path`, looked up in the
+/// zoneinfo directories) or a POSIX rule (`CET-1CEST,M3.5.0,M10.5.0/3`);
+/// empty or unusable → UTC (`None`). (`tz::TimeZone::local()` alone ignores
+/// `TZ`.)
+fn zone_from(tz: Option<&str>) -> Option<tz::TimeZone> {
+    match tz {
+        None => tz::TimeZone::local().ok(),
+        Some(t) if t.trim().is_empty() => None,
+        Some(t) => tz::TimeZone::from_posix_tz(t).ok(),
+    }
 }
 
 /// UTC offset (seconds) and zone abbreviation in effect at `t`.
@@ -311,6 +328,18 @@ mod tests {
     #[test]
     fn http_date_format() {
         assert_eq!(http_date(0), "Thu, 01 Jan 1970 00:00:00 GMT");
+    }
+
+    #[test]
+    fn tz_variable_is_honoured() {
+        let cet = zone_from(Some("CET-1CEST,M3.5.0,M10.5.0/3")).expect("posix rule");
+        // 2026-01-15 12:00 UTC: CET (+1 h); 2026-07-15 12:00 UTC: CEST (+2 h)
+        let winter = cet.find_local_time_type(1_768_478_400).expect("winter");
+        let summer = cet.find_local_time_type(1_784_116_800).expect("summer");
+        assert_eq!(winter.ut_offset(), 3600);
+        assert_eq!(summer.ut_offset(), 7200);
+        assert!(zone_from(Some("")).is_none());
+        assert!(zone_from(Some("No/Such_Zone")).is_none());
     }
 
     #[test]

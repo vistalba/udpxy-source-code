@@ -5,6 +5,10 @@ Date: [HTTPDATE]\r
 Content-Type: text/html; charset=utf-8\r
 Content-Length: [LEN]\r
 Cache-Control: no-store\r
+Content-Security-Policy: default-src 'none'; style-src 'sha256-o9rVBPMmtTZAOnh/kJt0SbqR7hGbxFqDFff7MKyBq2I='; form-action 'self'; frame-ancestors 'none'; base-uri 'none'\r
+X-Content-Type-Options: nosniff\r
+Referrer-Policy: no-referrer\r
+X-Frame-Options: DENY\r
 Connection: close\r
 \r
 
