@@ -49,6 +49,10 @@ pub struct Params {
     pub nice_from: i32,
     pub mcast_refresh: u16,
     pub footer: String,
+    /// Client id of the (first) client.
+    pub client: u32,
+    /// Fan-out relay: fd 0 is the control socket and clients arrive over it.
+    pub fanout: bool,
 }
 
 impl Params {
@@ -68,6 +72,8 @@ impl Params {
             format!("nice={}", self.nice_incr),
             format!("nice_from={}", self.nice_from),
             format!("mrefresh={}", self.mcast_refresh),
+            format!("client={}", self.client),
+            format!("fanout={}", u8::from(self.fanout)),
             format!("footer={}", self.footer),
         ]
     }
@@ -108,16 +114,19 @@ impl Params {
             nice_from: take("nice_from")?.parse().ok()?,
             mcast_refresh: take("mrefresh")?.parse().ok()?,
             footer: take("footer")?,
+            client: take("client")?.parse().ok()?,
+            fanout: flag(take("fanout"))?,
         };
         kv.is_empty().then_some(p)
     }
 }
 
-/// Server side of `udp_relay`: start the relay process for `client`.
+/// Server side of `udp_relay`: start a relay process whose standard input is
+/// `stdin` (the client connection, or the control socket of a fan-out relay).
 /// Returns its pid.
 pub fn spawn(
     cfg: &Config,
-    client: &Socket,
+    stdin: &OwnedFd,
     pipe_w: Option<&OwnedFd>,
     p: &Params,
 ) -> std::io::Result<i32> {
@@ -125,7 +134,7 @@ pub fn spawn(
     let mut cmd = Command::new(&cfg.exe);
     cmd.arg0(ARGV0)
         .args(p.to_args())
-        .stdin(Stdio::from(client.try_clone()?));
+        .stdin(Stdio::from(stdin.try_clone()?));
     match pipe_w {
         Some(w) if p.tpstat => cmd.stdout(Stdio::from(w.try_clone()?)),
         _ => cmd.stdout(Stdio::null()),
@@ -183,13 +192,18 @@ pub fn main(args: &[OsString]) -> i32 {
     // No signal handling: SIGTERM/SIGQUIT/SIGINT (default action) end the
     // relay at once; the kernel closes both sockets and drops the multicast
     // membership. The blocking read stays a single system call per wakeup.
-    // SAFETY: the server set up descriptor 0 as this client's connection (and 1
-    // as the statistics pipe with -S); nothing else in this process uses the
-    // standard input/output streams, so taking ownership is exclusive.
-    let client = unsafe { OwnedFd::from_raw_fd(0) };
+    // SAFETY: the server set up descriptor 0 as this client's connection or,
+    // for a fan-out relay, as the control socket (and 1 as the statistics pipe
+    // with -S); nothing else in this process uses the standard input/output
+    // streams, so taking ownership is exclusive.
+    let fd0 = unsafe { OwnedFd::from_raw_fd(0) };
     // SAFETY: see above.
     let stats = p.tpstat.then(|| unsafe { OwnedFd::from_raw_fd(1) });
-    let rc = run_child(&cfg, &p, client, stats);
+    let rc = if p.fanout {
+        super::fanout::run(&cfg, &p, fd0, stats)
+    } else {
+        run_child(&cfg, &p, fd0, stats)
+    };
     log::closelog();
     tmlog!(
         "Child process=[{}] exits with rc=[{rc}]\n",
@@ -223,20 +237,9 @@ fn run_child(cfg: &Config, p: &Params, client: OwnedFd, stats: Option<OwnedFd>) 
     }
     let mut msock: Option<Socket> = None;
     if rc == 0 {
-        let (_, rcvbuf_len) =
-            calc_buf_settings(cfg.opt.rbuf_msgs, cfg.opt.rbuf_len, "UDPXY_SOCKBUF_LEN");
-        // Larger default receive buffer absorbs bursts (fewer drops); an
-        // explicit UDPXY_SOCKBUF_LEN is honoured exactly as in C. The kernel
-        // caps the value at net.core.rmem_max.
-        let rcvbuf_len = if std::env::var_os("UDPXY_SOCKBUF_LEN").is_some() {
-            rcvbuf_len
-        } else {
-            rcvbuf_len.max(DEFAULT_RCVBUF)
-        };
-        let buflen = if cfg.opt.nosync_sbuf { 0 } else { rcvbuf_len };
-        match sock::setup_mcast_listener(&m, p.port, buflen) {
-            Ok(s) => msock = Some(s),
-            Err(_) => rc = 3,
+        match open_mcast(cfg, p, &m) {
+            Some(s) => msock = Some(s),
+            None => rc = 3,
         }
         if let Some(ms) = &msock {
             rc = relay_traffic(
@@ -269,6 +272,23 @@ fn run_child(cfg: &Config, p: &Params, client: OwnedFd, stats: Option<OwnedFd>) 
     rc
 }
 
+/// Subscribe the channel of `p` (`setup_mcast_listener` with the buffer size
+/// rules of the original, but at least [`DEFAULT_RCVBUF`]).
+pub(super) fn open_mcast(cfg: &Config, p: &Params, m: &Membership) -> Option<Socket> {
+    let (_, rcvbuf_len) =
+        calc_buf_settings(cfg.opt.rbuf_msgs, cfg.opt.rbuf_len, "UDPXY_SOCKBUF_LEN");
+    // Larger default receive buffer absorbs bursts (fewer drops); an explicit
+    // UDPXY_SOCKBUF_LEN is honoured exactly as in C. The kernel caps the value
+    // at net.core.rmem_max.
+    let rcvbuf_len = if std::env::var_os("UDPXY_SOCKBUF_LEN").is_some() {
+        rcvbuf_len
+    } else {
+        rcvbuf_len.max(DEFAULT_RCVBUF)
+    };
+    let buflen = if cfg.opt.nosync_sbuf { 0 } else { rcvbuf_len };
+    sock::setup_mcast_listener(m, p.port, buflen).ok()
+}
+
 /// `pause_detect`: true when the client has been unable to receive for longer
 /// than `max_pause_msec`. Uses a monotonic clock and is reset by every
 /// successful write (the C code never resets it, LIKELY_ISSUES B25).
@@ -298,7 +318,7 @@ fn pause_detect(ntrans: isize, max_pause_msec: i64, pause: &mut Option<Instant>)
 
 /// `sync_dsockbuf_len`: make the client socket's send buffer at least as large
 /// as the multicast socket's receive buffer.
-fn sync_dsockbuf_len(cfg: &Config, msock: &Socket, dsock: &OwnedFd) -> i32 {
+pub(super) fn sync_dsockbuf_len(cfg: &Config, msock: &Socket, dsock: &OwnedFd) -> i32 {
     if cfg.opt.nosync_dbuf {
         return 0;
     }
@@ -315,7 +335,7 @@ fn sync_dsockbuf_len(cfg: &Config, msock: &Socket, dsock: &OwnedFd) -> i32 {
 }
 
 /// Apply/report the nice increment (set by the server before `exec`).
-fn report_nice(p: &Params) {
+pub(super) fn report_nice(p: &Params) {
     if p.nice_incr == 0 {
         return;
     }
@@ -378,7 +398,7 @@ fn relay_traffic(
         (true, true) => BATCH_EXTRA_MODERN,
     };
     let mut data = vec![0u8; data_len + extra];
-    let mut tps = o.cl_tpstat.then(TpsData::new);
+    let mut tps = o.cl_tpstat.then(|| TpsData::new(p.client));
 
     tmlog!(
         "Relaying traffic from socket[{}] to socket[{}], buffer size=[{data_len}], Rmsgs=[{}], pauses=[{}]\n",
@@ -452,20 +472,20 @@ fn relay_traffic(
 const DEFAULT_RCVBUF: usize = 1024 * 1024;
 
 /// Extra buffer space for opportunistic batching.
-const BATCH_EXTRA: usize = 64 * 1024;
+pub(super) const BATCH_EXTRA: usize = 64 * 1024;
 /// Modern mode: 16 slots of the maximum datagram size (virtual memory; only
 /// the bytes actually received become resident).
-const BATCH_EXTRA_MODERN: usize = 16 * dstream::MAX_DATAGRAM;
+pub(super) const BATCH_EXTRA_MODERN: usize = 16 * dstream::MAX_DATAGRAM;
 
 /// Max datagrams taken per drain.
 const BATCH_MAX: usize = 64;
 
 /// Result of [`Drainer::drain`].
-struct Drained {
-    extra: u32,
+pub(super) struct Drained {
+    pub extra: u32,
     /// The original would have ended the relay at a drained datagram (empty
     /// datagram or invalid RTP in scattered mode).
-    end: bool,
+    pub end: bool,
 }
 
 /// Opportunistic batching for the default `-R 1`: after the blocking read of
@@ -474,14 +494,14 @@ struct Drained {
 /// than before; each one is truncated to exactly the length the C code reads
 /// for a new batch, so the byte stream sent to the client is identical.
 #[derive(Default)]
-struct Drainer {
+pub(super) struct Drainer {
     segs: Vec<(usize, usize)>,
     slots: Vec<(usize, usize)>,
     batch: raw::Batch,
 }
 
 impl Drainer {
-    fn drain(
+    pub(super) fn drain(
         &mut self,
         ds: &mut DStream,
         fd: BorrowedFd<'_>,
@@ -536,7 +556,7 @@ impl Drainer {
     }
 
     /// Output ranges of the batch.
-    fn segments<'a>(&'a self, ds: &'a DStream) -> &'a [(usize, usize)] {
+    pub(super) fn segments<'a>(&'a self, ds: &'a DStream) -> &'a [(usize, usize)] {
         if ds.is_scattered() {
             ds.segments()
         } else {
@@ -661,6 +681,8 @@ mod tests {
             nice_incr: -3,
             nice_from: 0,
             mcast_refresh: 60,
+            client: 9,
+            fanout: true,
             footer: "X-A: 1\r\nX-B: a=b".to_owned(),
         };
         let args: Vec<OsString> = p.to_args().into_iter().map(OsString::from).collect();

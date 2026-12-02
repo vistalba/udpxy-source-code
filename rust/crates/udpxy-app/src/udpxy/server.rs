@@ -1,8 +1,8 @@
 //! Server loop (`sloop_p.c`) and request handling (`udpxy.c`): accept queue,
 //! request parsing, status/restart pages, client reaping, and forking relays.
 
-use super::ctx::ServerCtx;
-use super::{relay, Config};
+use super::ctx::{Channel, ChannelKey, ServerCtx};
+use super::{fanout, relay, Config};
 use crate::stream::no_fault;
 use crate::sys::{self, Wait, EAGAIN, EINTR};
 use rustix::fd::{AsFd, AsRawFd, BorrowedFd, RawFd};
@@ -96,6 +96,7 @@ pub fn srv_loop(cfg: &Config, ipaddr: &str, port: u16, mcast_addr: &str) -> i32 
             if let Some(r) = ctx.pipe_r.as_ref() {
                 fds.push(r.as_fd());
             }
+            fds.extend(ctx.channels.iter().map(|c| c.ctl.as_fd()));
             fds.extend(asock.iter().map(|a| a.sock.as_fd()));
             let w = sys::wait_ready(&fds, tmout);
             let r: Vec<RawFd> = match &w {
@@ -123,6 +124,11 @@ pub fn srv_loop(cfg: &Config, ipaddr: &str, port: u16, mcast_addr: &str) -> i32 
             Wait::Ready(_) => ready_fds,
         };
         let mut nrdy = ready.len();
+        let nctl = channel_messages(&mut ctx, &ready);
+        nrdy -= nctl;
+        if nctl > 0 && nrdy == 0 {
+            continue;
+        }
         if ready.contains(&pfd) {
             ctx.tpstat_read();
             nrdy -= 1;
@@ -154,6 +160,46 @@ pub fn srv_loop(cfg: &Config, ipaddr: &str, port: u16, mcast_addr: &str) -> i32 
     ctx.close_pipes();
     tmlog!("Server exits with rc=[{rc}]\n");
     rc
+}
+
+/// Departures reported by fan-out relays (control sockets in `ready`).
+/// Returns how many control sockets were ready. A relay whose last client
+/// left is ended by closing its control socket.
+fn channel_messages(ctx: &mut ServerCtx, ready: &[RawFd]) -> usize {
+    let mut n = 0;
+    let mut i = 0;
+    while i < ctx.channels.len() {
+        if !ready.contains(&ctx.channels[i].ctl.as_raw_fd()) {
+            i += 1;
+            continue;
+        }
+        n += 1;
+        let mut closed = false;
+        loop {
+            match fanout::recv_gone(&ctx.channels[i].ctl) {
+                Ok(Some(id)) => {
+                    let pid = ctx.channels[i].pid;
+                    if ctx.delete_client_id(pid, id) {
+                        let ch = &mut ctx.channels[i];
+                        ch.clients = ch.clients.saturating_sub(1);
+                    }
+                }
+                Ok(None) => {
+                    closed = true; // the relay exited; SIGCHLD cleans up
+                    break;
+                }
+                Err(Errno::INTR) => continue,
+                Err(_) => break,
+            }
+        }
+        if closed || ctx.channels[i].clients == 0 {
+            let ch = ctx.channels.remove(i);
+            tmlog!("Channel relay [{}] released\n", ch.pid);
+        } else {
+            i += 1;
+        }
+    }
+    n
 }
 
 /// `wait_children`: reap exited relays (only if SIGCHLD was seen).
@@ -717,6 +763,39 @@ fn udp_relay(cfg: &Config, s: &Socket, ctx: &mut ServerCtx) -> i32 {
         return 0;
     }
 
+    let peer = sock::peer_v4(s);
+    let key = ChannelKey {
+        rtp: ctx.rq.cmd == "rtp",
+        group,
+        port: parsed.port,
+        src,
+        ifaddr: ctx.mcast_inaddr,
+    };
+    let use_fanout = fanout::enabled();
+    let id = ctx.next_client_id();
+    if use_fanout {
+        if peer.is_err() {
+            return ctx.add_client(0, id, &parsed.mcast_addr, parsed.port, peer);
+        }
+        if let Some(ch) = ctx.channels.iter_mut().find(|c| c.open && c.key == key) {
+            match fanout::send_client(&ch.ctl, id, fd) {
+                Ok(()) => {
+                    ch.clients += 1;
+                    let pid = ch.pid;
+                    return ctx.add_client(pid, id, &parsed.mcast_addr, parsed.port, peer);
+                }
+                Err(e) => {
+                    // the relay keeps its clients; this one gets a new relay
+                    mperror!(
+                        sys::errno_of(&e),
+                        "udp_relay: hand-over to relay [{}]",
+                        ch.pid
+                    );
+                    ch.open = false;
+                }
+            }
+        }
+    }
     let o = &cfg.opt;
     let params = relay::Params {
         rtp: ctx.rq.cmd == "rtp",
@@ -734,8 +813,27 @@ fn udp_relay(cfg: &Config, s: &Socket, ctx: &mut ServerCtx) -> i32 {
         nice_from: rustix::process::getpriority_process(None).unwrap_or(0),
         mcast_refresh: o.mcast_refresh,
         footer: o.h200_ftr.clone(),
+        client: id,
+        fanout: use_fanout,
     };
-    let pid = match relay::spawn(cfg, s, ctx.pipe_w.as_ref(), &params) {
+    let started = if use_fanout {
+        fanout::control_pair().and_then(|(srv, rel)| {
+            let pid = relay::spawn(cfg, &rel, ctx.pipe_w.as_ref(), &params)?;
+            drop(rel);
+            fanout::send_client(&srv, id, fd)?;
+            ctx.channels.push(Channel {
+                key,
+                pid,
+                ctl: srv,
+                clients: 1,
+                open: true,
+            });
+            Ok(pid)
+        })
+    } else {
+        relay::spawn(cfg, s, ctx.pipe_w.as_ref(), &params)
+    };
+    let pid = match started {
         Ok(pid) => pid,
         Err(e) => {
             // C registers a client with pid -1 when fork() fails and leaks the
@@ -752,5 +850,5 @@ fn udp_relay(cfg: &Config, s: &Socket, ctx: &mut ServerCtx) -> i32 {
             return 3;
         }
     };
-    ctx.add_client(pid, &parsed.mcast_addr, parsed.port, sock::peer_v4(s))
+    ctx.add_client(pid, id, &parsed.mcast_addr, parsed.port, peer)
 }

@@ -1,6 +1,7 @@
 //! `udpxy`: UDP-multicast-to-HTTP relay (`udpxy.c` main part).
 
 mod ctx;
+mod fanout;
 pub(crate) mod relay;
 mod server;
 
