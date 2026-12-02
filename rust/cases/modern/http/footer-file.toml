@@ -1,7 +1,7 @@
 note = "UDPXY_HTTP200_FTR_FILE: file content appended to the 200 header"
 kind = "server"
 args = ["-T", "-a", "127.0.0.1", "-p", "{PORT}", "-m", "127.0.0.1"]
-env = { UDPXY_HTTP200_FTR_FILE = "{CASES}/from-app-cases/http/footer.txt" }
+env = { UDPXY_HTTP200_FTR_FILE = "{CASES}/http/footer.txt" }
 
 [[steps]]
 op = "open"

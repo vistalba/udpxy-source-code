@@ -1,15 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 vistalba (Rust port)
-//! `parity` – record ground truth from the C udpxy and replay it against any build.
+//! `parity` – black-box test harness: record transcripts of a build and replay
+//! them against any build.
 //!
 //! ```text
-//! parity record --bin ../chipmunk/udpxy [--cases app-cases] [--case FILTER] [--runs 2]
-//! parity replay --bin target/release/udpxy [--cases app-cases] [--case FILTER]
+//! parity replay --bin target/release/udpxy [--cases cases] [--case FILTER] [--jobs N]
+//! parity record --bin target/release/udpxy --case modern/http/new-case [--runs 2]
+//! parity bench  --bin A [--bin B] [--clients N] [--seconds S] [--rate PPS]
 //! ```
 //!
 //! `record` runs every case `--runs` times and refuses to write an `.expected`
 //! file when the runs differ (noise must be normalized or the case fixed first).
-//! `replay` compares a build's transcript with the `.expected` files.
+//! `replay` compares a build's transcript with the `.expected` files. Cases run
+//! in parallel (`--jobs`, default: 4 per CPU, at most 16); cases that use the same
+//! multicast group are never run at the same time.
 
 mod bench;
 mod case;
@@ -19,6 +23,7 @@ mod run;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::sync::{Condvar, Mutex};
 
 struct Args {
     cmd: String,
@@ -26,7 +31,7 @@ struct Args {
     cases: PathBuf,
     filter: Option<String>,
     runs: usize,
-    overrides: Option<PathBuf>,
+    jobs: usize,
     env: Vec<(String, String)>,
 }
 
@@ -34,9 +39,10 @@ fn parse_args() -> Result<Args, String> {
     let mut it = std::env::args().skip(1);
     let cmd = it.next().ok_or_else(usage)?;
     let mut bin = None;
-    let mut cases = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../app-cases"));
+    let mut cases = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../cases"));
     let mut filter = None;
-    let mut overrides = None;
+    // Cases mostly wait (timeouts, idle detection): 4 per CPU, at most 16.
+    let mut jobs = std::thread::available_parallelism().map_or(4, |n| (n.get() * 4).min(16));
     let mut env = Vec::new();
     let mut runs = 2;
     while let Some(a) = it.next() {
@@ -45,7 +51,7 @@ fn parse_args() -> Result<Args, String> {
             "--bin" => bin = Some(PathBuf::from(val()?)),
             "--cases" => cases = PathBuf::from(val()?),
             "--case" => filter = Some(val()?),
-            "--overrides" => overrides = Some(PathBuf::from(val()?)),
+            "--jobs" => jobs = val()?.parse().map_err(|e| format!("--jobs: {e}"))?,
             "--env" => {
                 let kv = val()?;
                 let (k, v) = kv.split_once('=').ok_or("--env needs KEY=VALUE")?;
@@ -63,13 +69,13 @@ fn parse_args() -> Result<Args, String> {
         cases,
         filter,
         runs: runs.max(1),
-        overrides,
+        jobs: jobs.max(1),
         env,
     })
 }
 
 fn usage() -> String {
-    "usage: parity (record|replay) --bin PATH [--cases DIR] [--case FILTER] [--runs N] [--overrides DIR] [--env KEY=VAL]".to_owned()
+    "usage: parity (record|replay) --bin PATH [--cases DIR] [--case FILTER] [--runs N] [--jobs N] [--env KEY=VAL]".to_owned()
 }
 
 /// UDP socket that sends multicast through the interface with address `ifaddr`
@@ -170,34 +176,94 @@ fn real_main() -> Result<bool, String> {
     let workdir = std::env::temp_dir().join(format!("udpxy-parity-{}", std::process::id()));
     run::ensure_dir(&workdir)?;
     let cases_dir = std::fs::canonicalize(&args.cases).map_err(|e| e.to_string())?;
-    let ctx = run::Ctx {
-        bin: &args.bin,
-        workdir: &workdir,
-        cases: &cases_dir,
-        extra_env: &args.env,
-    };
-
-    let mut ok = 0usize;
-    let mut failed = Vec::new();
-    for c in &cases {
-        let result = match args.cmd.as_str() {
-            "record" => record(&ctx, c, args.runs),
-            "replay" => replay(&ctx, c, args.overrides.as_deref()),
-            _ => return Err(usage()),
-        };
-        match result {
-            Ok(()) => {
-                ok += 1;
-                println!("ok    {}", c.name);
-            }
-            Err(e) => {
-                println!("FAIL  {}\n{}", c.name, indent(&e));
-                failed.push(c.name.clone());
-            }
-        }
+    if !matches!(args.cmd.as_str(), "record" | "replay") {
+        return Err(usage());
     }
+
+    // Cases run in parallel; two cases that use the same multicast group
+    // never run at the same time (they would see each other's datagrams).
+    struct Sched {
+        next: Vec<usize>,
+        busy: Vec<String>,
+        ok: usize,
+        failed: Vec<String>,
+    }
+    let state = Mutex::new(Sched {
+        next: (0..cases.len()).collect(),
+        busy: Vec::new(),
+        ok: 0,
+        failed: Vec::new(),
+    });
+    let wake = Condvar::new();
+    let worker = || {
+        loop {
+            let idx = {
+                let Ok(mut st) = state.lock() else { return };
+                loop {
+                    if st.next.is_empty() {
+                        return;
+                    }
+                    let pos = st
+                        .next
+                        .iter()
+                        .position(|&i| cases[i].groups.iter().all(|g| !st.busy.contains(g)));
+                    if let Some(pos) = pos {
+                        let i = st.next.remove(pos);
+                        st.busy.extend(cases[i].groups.iter().cloned());
+                        break i;
+                    }
+                    st = match wake.wait(st) {
+                        Ok(g) => g,
+                        Err(_) => return,
+                    };
+                }
+            };
+            let c = &cases[idx];
+            let wd = workdir.join(idx.to_string());
+            let result = run::ensure_dir(&wd).and_then(|()| {
+                let ctx = run::Ctx {
+                    bin: &args.bin,
+                    workdir: &wd,
+                    cases: &cases_dir,
+                    extra_env: &args.env,
+                };
+                if args.cmd == "record" {
+                    record(&ctx, c, args.runs)
+                } else {
+                    replay(&ctx, c)
+                }
+            });
+            let Ok(mut st) = state.lock() else { return };
+            for g in &c.groups {
+                if let Some(p) = st.busy.iter().position(|b| b == g) {
+                    st.busy.swap_remove(p);
+                }
+            }
+            match result {
+                Ok(()) => {
+                    st.ok += 1;
+                    println!("ok    {}", c.name);
+                }
+                Err(e) => {
+                    println!("FAIL  {}\n{}", c.name, indent(&e));
+                    st.failed.push(c.name.clone());
+                }
+            }
+            wake.notify_all();
+        }
+    };
+    std::thread::scope(|sc| {
+        for _ in 0..args.jobs.min(cases.len()) {
+            sc.spawn(worker);
+        }
+    });
     let _ = std::fs::remove_dir_all(&workdir);
-    println!("\n{ok}/{} cases passed", cases.len());
+    let st = state
+        .into_inner()
+        .map_err(|_| "worker panicked".to_owned())?;
+    let mut failed = st.failed;
+    failed.sort();
+    println!("\n{}/{} cases passed", st.ok, cases.len());
     if !failed.is_empty() {
         println!("failed: {}", failed.join(", "));
     }
@@ -218,18 +284,8 @@ fn record(ctx: &run::Ctx<'_>, c: &case::Case, runs: usize) -> Result<(), String>
     std::fs::write(c.expected_path(), first).map_err(|e| e.to_string())
 }
 
-/// `overrides`: directory with `<kind>/<name>.expected` files that replace the
-/// recorded expectation for cases whose behaviour was changed on purpose
-/// (see the case notes).
-fn replay(
-    ctx: &run::Ctx<'_>,
-    c: &case::Case,
-    overrides: Option<&std::path::Path>,
-) -> Result<(), String> {
-    let path = overrides
-        .map(|d| d.join(format!("{}.expected", c.name)))
-        .filter(|p| p.exists())
-        .unwrap_or_else(|| c.expected_path());
+fn replay(ctx: &run::Ctx<'_>, c: &case::Case) -> Result<(), String> {
+    let path = c.expected_path();
     let expected = std::fs::read_to_string(&path)
         .map_err(|e| format!("{}: {e} (record first)", path.display()))?;
     let actual = run::run(ctx, c)?;

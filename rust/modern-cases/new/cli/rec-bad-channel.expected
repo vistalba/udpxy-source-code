@@ -1,4 +1,0 @@
-exit: code 1
---- stdout
---- stderr
-Invalid multicast channel: [239.10.9.1] (expected ipv4addr:port)

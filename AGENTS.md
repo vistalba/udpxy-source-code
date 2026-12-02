@@ -25,9 +25,8 @@ coding agents: constraints, architecture, rules, decisions, tests.
 | `rust/crates/udpxy-app` | The binary, dispatched on `argv[0]`: `udpxy`, `udpxrec`, `udpxy-healthcheck`, `udpxy-relay` (internal) |
 | `rust/crates/udpxy-parity` | Test harness (not shipped): `parity record/replay/bench` |
 | `rust/crates/xtask` | Automation (not shipped): `cargo xtask setcap / licenses / docker-check / clients` |
-| `rust/app-cases/` | 106 cases recorded from the C original (Alpine/musl build) — golden files |
-| `rust/optimized-cases/`, `rust/hardening-cases/` | Intended changes of those stages (legacy mode) |
-| `rust/modern-cases/` | Default (modern) behaviour, incl. `new/fanout/` |
+| `rust/cases/legacy/` | 115 cases, run with `UDPXY_COMPAT=legacy` (`suite.toml`): recorded from the C original (Alpine/musl build) plus the hardening and stability changes that apply to all modes |
+| `rust/cases/modern/` | 155 cases of the default behaviour (HTTP/1.1, fixes, fan-out, client header profiles) |
 | `rust/Dockerfile` | Context = repository root. Builder cross-compiles with `rust-lld`; runtime `FROM scratch` with the license bundle |
 | `.github/workflows/` | `rust.yml` (fmt, clippy, tests, MSRV, ARM via QEMU, parity, clients, audit), `docker-rust.yml` (drop-in check, multi-arch build, push on dispatch) |
 
@@ -53,7 +52,8 @@ coding agents: constraints, architecture, rules, decisions, tests.
 
 ## Rules
 
-1. Faithful first: legacy mode reproduces the original; changes go into modern mode only.
+1. Faithful first: legacy mode reproduces the original; behaviour changes go into modern
+   mode only (exceptions: security and stability fixes that clients cannot notice).
 2. Never edit an `.expected` file by hand; only `parity record` writes them. A failing
    legacy case means the code is wrong. Re-record modern cases only for intended changes
    and review the diff.
@@ -92,14 +92,11 @@ coding agents: constraints, architecture, rules, decisions, tests.
 ```sh
 cd rust
 cargo build --release
-P=./target/release/parity; B=target/release/udpxy
-$P replay --bin $B --overrides optimized-cases --env UDPXY_COMPAT=legacy   # 106/106
-$P replay --bin $B --cases optimized-cases --env UDPXY_COMPAT=legacy       # 7/7
-$P replay --bin $B --cases hardening-cases --env UDPXY_COMPAT=legacy       # 3/3
-$P replay --bin $B --cases modern-cases                                    # 159/159
+./target/release/parity replay --bin target/release/udpxy   # all suites, parallel (~40 s)
+./target/release/parity replay --bin target/release/udpxy --case modern/fanout
 cargo xtask clients                     # needs ffmpeg/ffprobe; VLC, Chrome optional
 cargo xtask docker-check [IMAGE]        # image: all suites + smoke tests; ARCHES="arm64 arm/v7" with QEMU
-$P bench --bin $B --clients 10 --seconds 6 --rate 20000
+./target/release/parity bench --bin target/release/udpxy --clients 10 --seconds 6 --rate 20000
 ```
 
 * Multicast on `lo` is required: `sudo ip link set lo multicast on` where missing; relays
@@ -109,13 +106,14 @@ $P bench --bin $B --clients 10 --seconds 6 --rate 20000
   and `strace -c` syscall counts.
 
 **Case format** (`*.toml` + `*.expected`): `kind` (`cli`, `server`, `rec`), `app`
-(argv[0]), `args`, `env`, `steps`. Steps: `request` (send, read until close), `open`
+(argv[0]), `args`, `env` (on top of the suite's `suite.toml`), `steps`. Steps: `request` (send, read until close), `open`
 (send, keep connection as `id`), `send` (multicast datagrams of a payload kind from
 `udpxy-parity/src/payload.rs`), `drain` (read until idle: length + sha256), `close`,
-`sleep`, `split`. Placeholders: `{PORT}`, `{OUT}`, `{CASES}`. Normalized noise: uname,
+`sleep`, `split`. Placeholders: `{PORT}`, `{OUT}`, `{CASES}` (suite directory). Normalized noise: uname,
 dates, PIDs, ports, output path, throughput, timestamps, HTTP dates, status page length.
-New case: write the toml, `parity record --bin … --cases modern-cases --case new/x/y`,
-review the `.expected`, replay with `--runs 5`.
+New case: write the toml, `parity record --bin … --case modern/http/name`, review the
+`.expected`, replay a few times. Cases run in parallel (`--jobs`); the harness never
+runs two cases with the same multicast group at once, so reuse of groups only costs time.
 
 ## Issue IDs of the original
 

@@ -30,7 +30,10 @@ COPY rust/.cargo ./.cargo
 COPY rust/crates ./crates
 COPY LICENSE NOTICE /
 # The host's own target uses rust-lld too, so no C linker is needed at all.
-RUN t=$(cat /rust-target) \
+# Cache mounts keep downloaded crates and build output between local builds.
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/src/target,id=udpxy-target-$TARGETPLATFORM \
+    t=$(cat /rust-target) \
  && T=$(echo "$t" | tr 'a-z-' 'A-Z_') \
  && H=$(rustc -vV | sed -n 's/^host: //p' | tr 'a-z-' 'A-Z_') \
  && env "CARGO_TARGET_${T}_LINKER=rust-lld" "CARGO_TARGET_${H}_LINKER=rust-lld" \

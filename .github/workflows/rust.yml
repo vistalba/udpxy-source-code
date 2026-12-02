@@ -21,6 +21,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
       - name: Enable multicast on loopback
         run: sudo ip link set lo multicast on
       - run: cargo fmt --all --check
@@ -38,6 +41,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@1.87
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
       - run: cargo build --workspace --locked
 
   cross:
@@ -57,6 +63,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
       - run: sudo apt-get update -q && sudo apt-get install -y -q qemu-user
       - name: Build and test
         run: |
@@ -66,23 +75,20 @@ jobs:
           cargo test --target ${{ matrix.target }} -p udpxy-core
 
   parity:
-    # Replays every recorded case (golden files recorded from the C original
-    # built like the old Alpine image) against the Rust build.
+    # Replays every case: cases/legacy (recorded from the C original built
+    # like the old Alpine image) and cases/modern (default behaviour).
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
       - name: Enable multicast on loopback
         run: sudo ip link set lo multicast on
       - run: cargo build --release
-      - name: Legacy mode (C behaviour; intended changes in optimized-cases/)
-        run: ./target/release/parity replay --bin target/release/udpxy --overrides optimized-cases --env UDPXY_COMPAT=legacy
-      - name: Optimized and hardening cases (legacy mode)
-        run: |
-          ./target/release/parity replay --bin target/release/udpxy --cases optimized-cases --env UDPXY_COMPAT=legacy
-          ./target/release/parity replay --bin target/release/udpxy --cases hardening-cases --env UDPXY_COMPAT=legacy
-      - name: Modern cases (default mode)
-        run: ./target/release/parity replay --bin target/release/udpxy --cases modern-cases
+      - name: All case suites (cases/legacy, cases/modern), in parallel
+        run: ./target/release/parity replay --bin target/release/udpxy
       - name: Benchmark
         run: ./target/release/parity bench --bin target/release/udpxy --clients 10 --seconds 5 --rate 5000
 
@@ -94,6 +100,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
       - name: Enable multicast on loopback
         run: sudo ip link set lo multicast on
       - name: Install clients
@@ -107,5 +116,10 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
-      - run: cargo install cargo-audit --locked
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit
       - run: cargo audit --deny warnings

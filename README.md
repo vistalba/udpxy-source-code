@@ -12,8 +12,9 @@ Pavel V. Cherenkov. Licensed under the GPL, version 3 or later (see [License](#l
 * A channel watched by several clients is received and processed **once** (fan-out);
   a slow client never delays the others.
 * No C code, no C library calls; runtime image `FROM scratch`, about 1.3 MB (binary + license texts).
-* Tested against 106 cases recorded from the C original, 159 cases of the modern
-  behaviour and real players (Plex/Jellyfin ffmpeg patterns, VLC, iOS, browser).
+* Tested against 115 cases recorded from the C original (legacy mode), 155 cases of
+  the default behaviour and real players (Plex/Jellyfin ffmpeg patterns, VLC, iOS,
+  browser).
 
 Developer and agent documentation: [`AGENTS.md`](AGENTS.md).
 

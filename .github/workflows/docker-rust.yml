@@ -29,6 +29,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
       - uses: docker/setup-qemu-action@v4
       - name: Enable multicast on loopback
         run: sudo ip link set lo multicast on
@@ -42,7 +45,10 @@ jobs:
         run: cargo xtask clients udpxy-rust:test
 
   build:
+    # Multi-arch build and push: only when started manually (the parity job
+    # already builds and tests every platform on push).
     needs: parity
+    if: ${{ github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read

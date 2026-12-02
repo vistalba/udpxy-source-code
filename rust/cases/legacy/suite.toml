@@ -1,0 +1,4 @@
+# Every case in this suite runs with the exact behaviour of the C original.
+# Recorded from the C original (Alpine/musl build); intended changes of the
+# stability stage are noted in the case notes.
+env = { UDPXY_COMPAT = "legacy" }

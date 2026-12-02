@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 vistalba (Rust port)
-//! Case specifications (`app-cases/<kind>/<name>.toml`).
+//! Case specifications (`cases/<suite>/<kind>/<name>.toml`).
+//!
+//! A suite directory holds a `suite.toml` with defaults for all its cases
+//! (`env`, e.g. `UDPXY_COMPAT = "legacy"`); a case's own `env` wins.
+//! `{CASES}` in env values is the suite directory.
 
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -98,6 +102,54 @@ pub struct Case {
     pub name: String,
     pub spec_path: PathBuf,
     pub spec: Spec,
+    /// Multicast groups the case uses: cases sharing one never run at the
+    /// same time.
+    pub groups: Vec<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Suite {
+    #[serde(default)]
+    env: BTreeMap<String, String>,
+}
+
+/// The suite of `case`: the nearest `suite.toml` from its directory up to
+/// `top` (inclusive).
+fn suite_of(case: &Path, top: &Path) -> Result<(PathBuf, Suite), String> {
+    let mut d = case.parent();
+    while let Some(dir) = d {
+        let f = dir.join("suite.toml");
+        if f.is_file() {
+            let text = std::fs::read_to_string(&f).map_err(|e| format!("{}: {e}", f.display()))?;
+            let suite = toml::from_str(&text).map_err(|e| format!("{}: {e}", f.display()))?;
+            return Ok((dir.to_path_buf(), suite));
+        }
+        if dir == top {
+            break;
+        }
+        d = dir.parent();
+    }
+    Ok((top.to_path_buf(), Suite::default()))
+}
+
+/// IPv4 multicast addresses (224.0.0.0/4) mentioned in `text`.
+fn multicast_groups(text: &str) -> Vec<String> {
+    let mut v: Vec<String> = text
+        .split(|c: char| !(c.is_ascii_digit() || c == '.'))
+        .filter(|w| {
+            let parts: Vec<&str> = w.split('.').collect();
+            parts.len() == 4
+                && parts.iter().all(|p| p.parse::<u8>().is_ok())
+                && parts[0]
+                    .parse::<u8>()
+                    .is_ok_and(|a| (224..=239).contains(&a))
+        })
+        .map(str::to_owned)
+        .collect();
+    v.sort();
+    v.dedup();
+    v
 }
 
 impl Case {
@@ -124,11 +176,20 @@ pub fn load_all(dir: &Path, filter: Option<&str>) -> Result<Vec<Case>, String> {
             }
         }
         let text = std::fs::read_to_string(&p).map_err(|e| format!("{}: {e}", p.display()))?;
-        let spec: Spec = toml::from_str(&text).map_err(|e| format!("{}: {e}", p.display()))?;
+        let mut spec: Spec = toml::from_str(&text).map_err(|e| format!("{}: {e}", p.display()))?;
+        let (suite_dir, suite) = suite_of(&p, dir)?;
+        for (k, v) in suite.env {
+            spec.env.entry(k).or_insert(v);
+        }
+        let sd = suite_dir.to_string_lossy();
+        for v in spec.env.values_mut() {
+            *v = v.replace("{CASES}", &sd);
+        }
         cases.push(Case {
             name,
             spec_path: p,
             spec,
+            groups: multicast_groups(&text),
         });
     }
     Ok(cases)
@@ -140,9 +201,24 @@ fn collect(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
         let path = entry.map_err(|e| e.to_string())?.path();
         if path.is_dir() {
             collect(&path, out)?;
-        } else if path.extension().is_some_and(|e| e == "toml") {
+        } else if path.extension().is_some_and(|e| e == "toml")
+            && path.file_name().is_some_and(|n| n != "suite.toml")
+        {
             out.push(path);
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn finds_groups() {
+        assert_eq!(
+            super::multicast_groups(
+                "GET /udp/239.1.2.3:5000 src 10.0.0.1 g 224.0.0.251 x 239.1.2.3"
+            ),
+            vec!["224.0.0.251".to_owned(), "239.1.2.3".to_owned()]
+        );
+    }
 }

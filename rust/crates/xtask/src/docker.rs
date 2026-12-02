@@ -3,10 +3,9 @@
 //! `cargo xtask docker-check [IMAGE]`: the drop-in proof for the image.
 //!
 //! 1. build the image, take the binary out of it;
-//! 2. replay every recorded case against that binary (the cases in
-//!    `app-cases/` were recorded from the C original built like the old
-//!    Alpine image; legacy mode must reproduce them, modern mode the
-//!    `modern-cases/`);
+//! 2. replay every case suite against that binary (`cases/legacy`: recorded
+//!    from the C original built like the old Alpine image; `cases/modern`:
+//!    the default behaviour);
 //! 3. the same for the arm64 and arm/v7 builds under QEMU (`ARCHES`);
 //! 4. container smoke tests: non-root, read-only, no capabilities, status
 //!    page, healthcheck, a relayed stream, port < 1024, fast `docker stop`.
@@ -47,7 +46,7 @@ fn check_in(image: &str, root: &Path, work: &Path) -> Result<(), String> {
     run(Command::new("cargo")
         .args(["build", "-q", "--release", "-p", "udpxy-parity"])
         .current_dir(root))?;
-    replay_all(root, &bin, false)?;
+    replay_all(root, &bin)?;
 
     for arch in std::env::var("ARCHES")
         .unwrap_or_default()
@@ -69,7 +68,7 @@ fn check_in(image: &str, root: &Path, work: &Path) -> Result<(), String> {
             .args(&flags)
             .arg(&context);
         run(&mut b)?;
-        replay_all(root, &out.join("usr/local/bin/udpxy"), true)?;
+        replay_all(root, &out.join("usr/local/bin/udpxy"))?;
     }
 
     smoke(image)
@@ -88,31 +87,9 @@ fn parity(root: &Path, bin: &Path, args: &[&str]) -> Result<(), String> {
     Ok(())
 }
 
-fn replay_all(root: &Path, bin: &Path, quick: bool) -> Result<(), String> {
-    let legacy = ["--env", "UDPXY_COMPAT=legacy"];
-    parity(
-        root,
-        bin,
-        &[&["--overrides", "optimized-cases"][..], &legacy].concat(),
-    )?;
-    if quick {
-        return parity(
-            root,
-            bin,
-            &["--cases", "modern-cases", "--case", "/stream/"],
-        );
-    }
-    parity(
-        root,
-        bin,
-        &[&["--cases", "optimized-cases"][..], &legacy].concat(),
-    )?;
-    parity(
-        root,
-        bin,
-        &[&["--cases", "hardening-cases"][..], &legacy].concat(),
-    )?;
-    parity(root, bin, &["--cases", "modern-cases"])
+/// Every case suite (`cases/legacy`, `cases/modern`) against `bin`.
+fn replay_all(root: &Path, bin: &Path) -> Result<(), String> {
+    parity(root, bin, &[])
 }
 
 /// uid of the main process of a running container (read from the host).

@@ -215,9 +215,22 @@ fn run_steps(steps: &[Step], port: Option<u16>, t: &mut String) -> Result<(), St
     Ok(())
 }
 
+/// A free TCP port, never handed out twice in this run (cases run in parallel).
 fn free_port() -> Result<u16, String> {
-    let l = TcpListener::bind((LOCALHOST, 0)).map_err(|e| e.to_string())?;
-    l.local_addr().map(|a| a.port()).map_err(|e| e.to_string())
+    static USED: std::sync::Mutex<Vec<u16>> = std::sync::Mutex::new(Vec::new());
+    for _ in 0..100 {
+        let l = TcpListener::bind((LOCALHOST, 0)).map_err(|e| e.to_string())?;
+        let p = l
+            .local_addr()
+            .map(|a| a.port())
+            .map_err(|e| e.to_string())?;
+        let mut used = USED.lock().map_err(|_| "port table poisoned".to_owned())?;
+        if !used.contains(&p) {
+            used.push(p);
+            return Ok(p);
+        }
+    }
+    Err("no free port".to_owned())
 }
 
 fn wait_listening(port: u16, child: &mut Child) -> Result<(), String> {
