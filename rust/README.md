@@ -1,4 +1,9 @@
-# udpxy-rust
+# udpxy-rust (legacy)
+
+> **Frozen branch.** This is the first, 1:1 port of the C original: same behaviour byte
+> for byte, including the original's bugs; one forked process per client; Alpine image
+> running as root. Image: `ghcr.io/vistalba/udpxy-rust:legacy`. Current development
+> (secure, faster, modern HTTP): branch `master`, image `ghcr.io/vistalba/udpxy-rust:latest`.
 
 A Rust port of **udpxy** (UDP-multicast-to-HTTP relay) and **udpxrec** (multicast
 recorder), built as a drop-in replacement for the C original in `../chipmunk/`.
