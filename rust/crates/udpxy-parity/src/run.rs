@@ -327,8 +327,13 @@ fn read_idle(s: &mut TcpStream, idle: Duration) -> Result<(Vec<u8>, bool), Strin
     }
 }
 
+/// Read errors after which the loop simply tries again: timeouts and
+/// interrupted system calls.
 fn is_timeout(e: &std::io::Error) -> bool {
-    matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut)
+    matches!(
+        e.kind(),
+        ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted
+    )
 }
 
 fn send_mcast(
@@ -343,7 +348,13 @@ fn send_mcast(
     let dst = SocketAddrV4::new(g, port);
     for i in 0..count {
         let d = payload::datagram(kind, i)?;
-        s.send_to(&d, dst).map_err(|e| e.to_string())?;
+        loop {
+            match s.send_to(&d, dst) {
+                Ok(_) => break,
+                Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+                Err(e) => return Err(e.to_string()),
+            }
+        }
         if interval_ms > 0 {
             std::thread::sleep(Duration::from_millis(interval_ms));
         }
