@@ -94,7 +94,7 @@ cargo build --release
 ./target/release/parity replay --bin target/release/udpxy --case fanout
 cargo xtask clients                     # needs ffmpeg/ffprobe; VLC, Chrome optional
 cargo xtask docker-check [IMAGE]        # image: all cases + smoke tests; ARCHES="arm64 arm/v7" with QEMU
-./target/release/parity bench --bin target/release/udpxy --clients 10 --seconds 6 --rate 20000
+./target/release/parity bench --bin Modern=target/release/udpxy --clients 10 --channels 2 --rate 20000 --runs 10 --markdown
 ```
 
 * Multicast on `lo` is required: `sudo ip link set lo multicast on` where missing; relays

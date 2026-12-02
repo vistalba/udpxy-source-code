@@ -125,16 +125,58 @@ Jellyfin) work.
 
 ## Performance
 
-20 000 datagrams/s × 1316 bytes (210 Mbit/s per client), musl builds:
+Three builds compared, each a static musl binary from its own Docker build:
+**Original** (C udpxy 1.0-25.2, as in the old Alpine image), **Rust (legacy)** (the
+1:1 port, image `:legacy`) and **Modern** (this version, image `:latest`). Each scenario
+ran **10 times**, the three builds interleaved (run 1: A, B, C; run 2: A, B, C; …), 6 s
+per run, 1316-byte MPEG-TS datagrams over loopback multicast, on a shared 4-vCPU VM.
+Values: median [min – max]. Loss = data the worst client missed; CPU = server plus all
+relay processes; RAM = resident memory of all processes.
 
-| Clients on one channel | C original | `UDPXY_FANOUT=0` | default (fan-out) |
+**S1 — one client, 210 Mbit/s**
+
+| Build | Loss % | CPU s | RAM MB |
 |---|---|---|---|
-| 10 — loss | 12.7 % | 0 | 0 |
-| 10 — CPU / RAM | — | 3.1 s / 7.6 MB | 1.2 s / 1.4 MB |
-| 1 — CPU | — | 0.23 s | 0.25 s |
+| Original | 27.64 [23.89–30.43] | 0.48 [0.46–0.52] | 1.3 [1.2–1.3] |
+| Rust (legacy) | 24.67 [22.61–29.82] | 0.47 [0.45–0.51] | 1.0 [0.9–1.0] |
+| Modern | **0.00** [0.00–0.08] | **0.26** [0.24–0.28] | 1.4 [1.4–1.5] |
 
-Per wakeup one `read`, one `recvmmsg` for the datagrams already queued and one `writev`
-per client; no allocation per packet.
+**S2 — ten clients on one channel, 52.6 Mbit/s each**
+
+| Build | Loss % | CPU s | RAM MB |
+|---|---|---|---|
+| Original | 0.00 [0.00–0.03] | 1.10 [1.03–1.28] | 6.3 [6.2–6.4] |
+| Rust (legacy) | 0.00 [0.00–0.11] | 1.17 [1.02–1.26] | 5.3 [4.6–5.6] |
+| Modern | **0.00** [0.00–0.00] | **0.34** [0.32–0.36] | **1.4** [1.4–1.5] |
+
+**S3 — ten clients on one channel, 210 Mbit/s each**
+
+| Build | Loss % | CPU s | RAM MB |
+|---|---|---|---|
+| Original | 12.58 [8.48–17.76] | 3.21 [3.05–3.34] | 6.4 [6.2–6.4] |
+| Rust (legacy) | 12.32 [10.15–14.65] | 3.33 [3.16–3.56] | 4.7 [4.6–5.6] |
+| Modern | **0.00** [0.00–0.00] | **1.25** [1.21–1.29] | **1.4** [1.4–1.5] |
+
+**S4 — ten clients on two channels (5 + 5), 210 Mbit/s each**
+
+| Build | Loss % | CPU s | RAM MB |
+|---|---|---|---|
+| Original | 4.50 [3.73–6.55] | 3.87 [3.78–4.24] | 6.4 [5.6–6.4] |
+| Rust (legacy) | 7.62 [4.47–10.70] | 3.91 [3.75–4.12] | 4.8 [4.4–5.6] |
+| Modern | **0.00** [0.00–0.00] | **1.02** [0.88–1.08] | **2.2** [2.1–2.2] |
+
+What makes the difference:
+
+* **Original and Rust (legacy) behave alike** — the port is faithful, including the
+  limits: one `read` and one `write` per datagram and a 64 KiB receive buffer, so bursts
+  overflow the socket and data is lost at high rates.
+* **Modern** reads all queued datagrams with one `recvmmsg` and writes them with one
+  `writev`, uses a 1 MiB receive buffer, and receives each channel only once for all its
+  clients (fan-out): no loss in any scenario, 46–74 % less CPU than the original, and memory that hardly
+  grows with the number of clients.
+
+Absolute numbers depend on the machine; the relations are what matter. Reproduce with
+`parity bench --bin Original=… --bin Modern=… --runs 10 --markdown` (see `AGENTS.md`).
 
 ## Building from source
 
