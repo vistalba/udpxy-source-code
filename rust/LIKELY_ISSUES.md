@@ -65,7 +65,7 @@ in all recorded cases, `n/a` = code path not compiled in the production build.
 | C2 | Running as root without `-T` daemonizes; in a container the main process then exits immediately. `-T` is mandatory in Docker (`UDPXY_OPTS`). |
 | C3 | Running as root always writes `/var/run/udpxy<port>.pid` and holds a lock; a second instance on the same port exits with `File [...] is locked`. |
 | C4 | `-r`/`-w` file I/O (`UDPXY_FILEIO`) is not compiled in the production build and therefore not ported (`dpkt.c` file/UDS readers). |
-| C5 | glibc and musl `getopt` differ (argument permutation, error texts). The original Docker image is Alpine/musl; the Rust port calls the platform `getopt`, so it matches the C build on the same libc. |
+| C5 | glibc and musl `getopt` differ (argument permutation, error texts). The original Docker image is Alpine/musl; since ADR-015 the Rust port implements musl `getopt` itself, on every platform. |
 | C6 | On **musl** (the Alpine image) `strtol`/`strtod` set `EINVAL` when nothing is converted. The original therefore ignores word values of flag variables (`UDPXY_ALLOW_PAUSES=yes`, `UDPXY_TCP_NODELAY=off`, … → default) and empty values; only numbers work (`=1`/`=0`). `-B ""`/`-M ""` are rejected on musl but mean 0 on glibc. The Rust port reproduces this per libc. **Use numeric values in `UDPXY_*` variables.** |
 
 
@@ -90,5 +90,7 @@ in all recorded cases, `n/a` = code path not compiled in the production build.
 | B10, B13, B14, B15 | fixed |
 | B18, B19, B20, B22, B24, B26 | fixed |
 | C1, C6 | fixed (README lists all variables; flags work on musl) |
-| B11, B21, A11 | kept on purpose (documented) |
+| B11, B21 | fixed on `claude/rust-fanout`: query > 255 bytes → 414; udpxrec logs a hint without `-m` |
+| A11 | kept on purpose (`UDPXY_ALLOW_RESTART=0` disables `/restart/`) |
+| B17 | solved by construction since ADR-015 (relays are new processes; descriptors are close-on-exec) |
 | A7, B23, C3, C4, C5 | unchanged / not applicable |

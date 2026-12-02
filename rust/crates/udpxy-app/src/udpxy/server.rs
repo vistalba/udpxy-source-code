@@ -2,9 +2,9 @@
 //! request parsing, status/restart pages, client reaping, and forking relays.
 
 use super::ctx::{Channel, ChannelKey, ServerCtx};
-use super::{fanout, relay, Config};
+use super::{Config, fanout, relay};
 use crate::stream::no_fault;
-use crate::sys::{self, Wait, EAGAIN, EINTR};
+use crate::sys::{self, EAGAIN, EINTR, Wait};
 use rustix::fd::{AsFd, AsRawFd, BorrowedFd, RawFd};
 use rustix::io::Errno;
 use rustix::thread::CapabilitySet;
@@ -466,7 +466,11 @@ fn read_command_modern(a: &mut Accepted, ctx: &mut ServerCtx, eof: bool) -> Read
     }
     ctx.rq = rparse::Request::default();
     // B11: the original silently cuts a tail (`?…`) after 255 bytes
-    let tail = rl.path.iter().position(|&c| c == b'?').map_or(0, |q| rl.path.len() - q);
+    let tail = rl
+        .path
+        .iter()
+        .position(|&c| c == b'?')
+        .map_or(0, |q| rl.path.len() - q);
     if tail > rparse::MAX_TAIL_LEN {
         send_raw(
             fd,

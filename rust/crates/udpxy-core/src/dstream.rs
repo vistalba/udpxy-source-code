@@ -274,11 +274,7 @@ pub fn read_data<S: PacketSource>(
         ds.ended = true;
         return Some(n as usize);
     }
-    if nrcv > 0 {
-        Some(n as usize)
-    } else {
-        None
-    }
+    if nrcv > 0 { Some(n as usize) } else { None }
 }
 
 /// `read_packet` result: an empty datagram skipped in modern mode.

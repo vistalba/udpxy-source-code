@@ -14,10 +14,10 @@
 //! too far behind or stalls longer than the send timeout of the original
 //! (5 s) — it never slows down the other clients.
 
-use super::ctx::TpsData;
-use super::relay::{self, Drainer, Params, BATCH_EXTRA_MODERN};
-use super::server::{send_error, send_stream_ok};
 use super::Config;
+use super::ctx::TpsData;
+use super::relay::{self, BATCH_EXTRA_MODERN, Drainer, Params};
+use super::server::{send_error, send_stream_ok};
 use crate::sys::{self, EINTR};
 use rustix::event::{PollFd, PollFlags, Timespec};
 use rustix::fd::{AsFd, BorrowedFd, OwnedFd};
@@ -30,7 +30,7 @@ use std::io::{self, IoSlice, IoSliceMut};
 use std::mem::MaybeUninit;
 use std::time::{Duration, Instant};
 use udpxy_core::dstream::{self, DStream, Mode, PacketSource, ReadOpt, ReadOutcome};
-use udpxy_core::opt::{calc_buf_settings, RLY_SOCK_TIMEOUT};
+use udpxy_core::opt::{RLY_SOCK_TIMEOUT, calc_buf_settings};
 use udpxy_core::util::{get_flagval, get_sizeval};
 use udpxy_core::{log, mperror, tmlog};
 use udpxy_net::sock::{self, Membership, Socket};

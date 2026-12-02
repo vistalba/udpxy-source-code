@@ -1,15 +1,19 @@
-# Security updates for the Rust port: crates, base images, GitHub Actions.
+# Keeps dependencies current: Rust crates, GitHub Actions and the pinned
+# builder image (tag and digest in rust/Dockerfile).
 version: 2
 updates:
   - package-ecosystem: cargo
     directory: /rust
     schedule:
       interval: weekly
-  - package-ecosystem: docker
-    directory: /rust
-    schedule:
-      interval: weekly
+    groups:
+      rust-crates:
+        patterns: ["*"]
   - package-ecosystem: github-actions
     directory: /
+    schedule:
+      interval: weekly
+  - package-ecosystem: docker
+    directory: /rust
     schedule:
       interval: weekly

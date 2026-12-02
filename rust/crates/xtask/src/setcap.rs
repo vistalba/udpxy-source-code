@@ -13,7 +13,7 @@ pub fn value() -> [u8; 20] {
     let mut v = [0u8; 20];
     v[0..4].copy_from_slice(&VFS_CAP_REVISION_2.to_le_bytes());
     v[4..8].copy_from_slice(&(1u32 << CAP_NET_BIND_SERVICE).to_le_bytes()); // permitted[0]
-                                                                            // inheritable[0], permitted[1], inheritable[1] stay 0
+    // inheritable[0], permitted[1], inheritable[1] stay 0
     v
 }
 

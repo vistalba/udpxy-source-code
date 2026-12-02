@@ -9,6 +9,8 @@ pure Rust — a drop-in replacement for the C original (`vistalba/udpxy` image).
   `UDPXY_COMPAT=legacy` reproduces the original byte for byte.
 * No C, C++ or shell code; the shipped binary uses pure-Rust crates only
   ([`PURE.md`](PURE.md)). Runtime image `FROM scratch`, 1 MB.
+* A channel watched by several clients is received and processed once
+  ([`FANOUT.md`](FANOUT.md)); a slow client never delays the others.
 * Proven by 106 cases recorded from the C original (musl/Alpine build), 152 modern
   cases, musl golden-data tests and a real-client matrix (Plex/Jellyfin ffmpeg
   patterns, VLC, iOS AppleCoreMedia, browser). See [Verification](#verification).
@@ -21,7 +23,7 @@ Binary at `/usr/local/bin/udpxy`, options from `UDPXY_OPTS` as before, platforms
 ```yaml
 services:
   udpxy:
-    image: ghcr.io/vistalba/udpxy-rust:pure     # was: vistalba/udpxy:latest
+    image: ghcr.io/vistalba/udpxy-rust:fanout    # was: vistalba/udpxy:latest
     network_mode: host                          # multicast needs the host network
     restart: unless-stopped
     environment:
@@ -82,7 +84,7 @@ Static ARM builds: `rustup target add armv7-unknown-linux-musleabihf`, then
 | `crates/udpxy-parity` | Test harness (not shipped): record/replay of black-box cases, benchmark |
 | `crates/xtask` | Automation (not shipped): `cargo xtask setcap / docker-check / clients` |
 | `app-cases/`, `optimized-cases/`, `hardening-cases/`, `modern-cases/` | Recorded cases ([README](app-cases/README.md)) |
-| `PURE.md`, `MODERN.md`, `OPTIMIZATION.md`, `SECURITY.md` | What each stage changed and why |
+| `FANOUT.md`, `PURE.md`, `MODERN.md`, `OPTIMIZATION.md`, `SECURITY.md` | What each stage changed and why |
 | `MIGRATION_PLAN.md`, `DECISIONS.md`, `MAP.md`, `RULES.md`, `GLOSSARY.md`, `HANDOFF.md` | Migration documentation |
 | `LIKELY_ISSUES.md`, `known-diffs.md` | Quirks of the original and their status |
 
@@ -118,6 +120,7 @@ queued and one `writev` — no allocation per packet. 10 clients × 210 Mbit/s: 
 | `UDPXY_OPTS` | — | The command-line options when udpxy is started without arguments (Docker) |
 | `UDPXY_COMPAT` | modern | `legacy` = exact behaviour of the C original |
 | `UDPXY_ALLOW_RESTART` | `1` | `0` disables `/restart/` |
+| `UDPXY_FANOUT` | `1` | `0` = one relay process per client instead of one per channel ([`FANOUT.md`](FANOUT.md)) |
 | `UDPXY_CONTENT_TYPE` | `application/octet-stream` | Content type of stream responses (e.g. `video/mp2t`) |
 | `UDPXY_HTTP200_FTR_LN` / `UDPXY_HTTP200_FTR_FILE` | — | Extra header line(s) for stream responses |
 | `UDPXY_RCV_TMOUT` | `5` | Seconds without multicast data before a relay ends |

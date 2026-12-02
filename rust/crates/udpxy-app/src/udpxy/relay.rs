@@ -9,9 +9,9 @@
 //! these three (everything else is close-on-exec, LIKELY_ISSUES B17) and no
 //! capabilities (`PR_SET_NO_NEW_PRIVS` is set in the server).
 
+use super::Config;
 use super::ctx::TpsData;
 use super::server::{send_error, send_stream_ok};
-use super::Config;
 use crate::stream::{self, FdSource, IO_BLK, IO_ERR};
 use crate::sys;
 use rustix::fd::{AsFd, BorrowedFd, FromRawFd, OwnedFd};
@@ -20,7 +20,7 @@ use std::net::Ipv4Addr;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 use udpxy_core::dstream::{self, DStream, Mode, ReadOpt};
-use udpxy_core::opt::{calc_buf_settings, UdpxyOpt, RLY_SOCK_TIMEOUT};
+use udpxy_core::opt::{RLY_SOCK_TIMEOUT, UdpxyOpt, calc_buf_settings};
 use udpxy_core::util::{get_flagval, get_sizeval};
 use udpxy_core::{appinfo, log, mperror, tmlog};
 use udpxy_net::raw;
@@ -210,11 +210,7 @@ pub fn main(args: &[OsString]) -> i32 {
         std::process::id()
     );
     log::set_sink(log::Sink::Null);
-    if rc != 0 {
-        3
-    } else {
-        0
-    }
+    if rc != 0 { 3 } else { 0 }
 }
 
 fn run_child(cfg: &Config, p: &Params, client: OwnedFd, stats: Option<OwnedFd>) -> i32 {
@@ -569,8 +565,8 @@ impl Drainer {
 mod tests {
     use super::*;
     use proptest::prelude::*;
-    use rustix::net::{sockopt, AddressFamily, SocketFlags, SocketType};
-    use udpxy_core::dstream::{read_data, Mode, ReadOpt};
+    use rustix::net::{AddressFamily, SocketFlags, SocketType, sockopt};
+    use udpxy_core::dstream::{Mode, ReadOpt, read_data};
 
     /// Unix datagram socket pair; the receiving end is non-blocking so the
     /// reference reader stops when the queue is empty.

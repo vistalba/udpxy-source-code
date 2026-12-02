@@ -111,3 +111,15 @@ User decision: everything in Rust, no C/C++/shell code or C libraries. Consequen
 - C original, C differential tests and shell scripts removed; recorded cases and musl golden data
   are the oracle; automation is `cargo xtask`. Runtime image `FROM scratch`.
 - Remaining non-Rust code: musl, statically linked by Rust's `std` itself (unavoidable on stable).
+
+## ADR-016: Fan-out — one relay process per channel
+Status: accepted (2026-12-02), branch `claude/rust-fanout`
+User decision: a channel watched by several clients is received once and distributed.
+- Channel key: mode (`udp`/`rtp`), group, port, SSM source, `-m` interface.
+- The server hands client connections to the channel's relay over a `SOCK_SEQPACKET`
+  control socket (`SCM_RIGHTS`); the relay reports departures; the server ends the relay by
+  closing the control socket when the last client left (single owner: no hand-over race).
+- Per-client non-blocking output buffers; a client > 8 MiB behind or stalled 5 s is
+  disconnected without delaying the others.
+- Statistics per client: client id in the padding of the 24-byte `tput_stat` record.
+- Modern default; `UDPXY_FANOUT=0` and legacy mode keep one relay per client (parity).

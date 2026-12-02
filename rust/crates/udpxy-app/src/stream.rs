@@ -1,7 +1,7 @@
 //! Stream I/O shared by the relay and udpxrec: reading datagrams from the
 //! multicast socket (`read_buf` semantics) and `write_data`.
 
-use crate::sys::{self, Readable, EAGAIN, ECONNRESET, EINTR, EPIPE};
+use crate::sys::{self, EAGAIN, ECONNRESET, EINTR, EPIPE, Readable};
 use rustix::fd::{AsFd, BorrowedFd};
 use rustix::io::Errno;
 use std::io::IoSlice;

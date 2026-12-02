@@ -119,11 +119,7 @@ pub fn atoi(s: &[u8]) -> i32 {
         n = n.wrapping_mul(10).wrapping_sub(i32::from(s[i] - b'0'));
         i += 1;
     }
-    if neg {
-        n
-    } else {
-        n.wrapping_neg()
-    }
+    if neg { n } else { n.wrapping_neg() }
 }
 
 /// The pattern used by the original's environment readers:

@@ -10,7 +10,7 @@
 //!
 //! Needs ffmpeg and ffprobe; VLC (`cvlc`) and Chrome/Chromium are optional.
 
-use crate::util::{self, ensure, run, Checks};
+use crate::util::{self, Checks, ensure, run};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
@@ -203,6 +203,31 @@ fn run_matrix(image: Option<&str>, g: &mut Guard) -> Result<(), String> {
                 ])
                 .args(["-f", "mpegts", "-y", &wf("jellyfin.ts")]))
             .and_then(|_| has_av(&wf("jellyfin.ts")))
+        },
+    );
+    c.check(
+        "two players on one channel at once (fan-out): both playable",
+        {
+            let url = base(&format!("/udp/{TS}/"));
+            let start = |dst: String| {
+                Command::new("ffmpeg")
+                    .args(["-hide_banner", "-loglevel", "error", "-i", &url, "-t", "5"])
+                    .args(["-map", "0", "-c", "copy", "-f", "mpegts", "-y", &dst])
+                    .stdin(Stdio::null())
+                    .spawn()
+                    .map_err(|e| format!("ffmpeg: {e}"))
+            };
+            start(wf("p1.ts")).and_then(|mut a| {
+                let b = start(wf("p2.ts"));
+                let ra = a.wait().map_err(|e| e.to_string());
+                let rb = b.and_then(|mut b| b.wait().map_err(|e| e.to_string()));
+                ensure(
+                    ra.is_ok_and(|s| s.success()) && rb.is_ok_and(|s| s.success()),
+                    || "ffmpeg failed".to_owned(),
+                )
+                .and_then(|()| has_av(&wf("p1.ts")))
+                .and_then(|()| has_av(&wf("p2.ts")))
+            })
         },
     );
     c.check("Plex pattern: HEAD, then ffmpeg GET, decode 3 s", {

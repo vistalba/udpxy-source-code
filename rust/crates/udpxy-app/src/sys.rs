@@ -14,10 +14,10 @@ use rustix::io::Errno;
 use rustix::process::{Pid, Signal, WaitOptions};
 use rustix::thread::CapabilitySet;
 use std::io;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
-use syscalls::{syscall, Sysno};
+use syscalls::{Sysno, syscall};
 use udpxy_core::mperror;
 
 // Signal numbers (identical on x86_64, aarch64 and arm).
@@ -316,7 +316,9 @@ pub fn daemonize(args: &[std::ffi::OsString]) -> i32 {
     use std::os::unix::process::CommandExt;
     use std::process::{Command, Stdio};
     if std::env::var_os(DAEMON_ENV).is_some() {
-        std::env::remove_var(DAEMON_ENV);
+        // SAFETY: the process is single-threaded (ADR-002); no other code
+        // reads or writes the environment concurrently.
+        unsafe { std::env::remove_var(DAEMON_ENV) };
         if let Err(e) = rustix::process::setsid() {
             mperror!(e.raw_os_error(), "daemonize: setsid");
             return -1;

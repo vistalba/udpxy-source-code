@@ -7,7 +7,7 @@
 
 use rustix::fd::{AsRawFd, BorrowedFd};
 use std::io;
-use syscalls::{syscall, Sysno};
+use syscalls::{Sysno, syscall};
 
 pub const SOL_SOCKET: usize = 1;
 pub const SO_RCVLOWAT: usize = 18;

@@ -285,11 +285,7 @@ pub fn a2time(s: &str, from: i64) -> Result<i64, i32> {
         // C computes this in `time_t` from int products (may wrap in C).
         from.wrapping_add(is_offset.wrapping_mul(off))
     };
-    if target == -1 {
-        Err(-1)
-    } else {
-        Ok(target)
-    }
+    if target == -1 { Err(-1) } else { Ok(target) }
 }
 
 #[cfg(test)]

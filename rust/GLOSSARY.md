@@ -25,3 +25,5 @@
 | SSM | `udpxy_net::sock::Membership { source }` | Source-specific multicast (`src@group:port`) |
 | — | `cargo xtask` | Project automation in Rust (setcap, docker-check, clients) |
 | — | golden data | Results recorded from musl (`tests/data/musl-libc.jsonl`) and the C original (`app-cases/`) |
+| — | `udpxy_app::udpxy::fanout` | Fan-out relay: one process per channel, clients handed over by `SCM_RIGHTS` (ADR-016) |
+| — | `ctx::{Channel, ChannelKey}` | Running fan-out relays in the server, keyed by mode/group/port/source/interface |

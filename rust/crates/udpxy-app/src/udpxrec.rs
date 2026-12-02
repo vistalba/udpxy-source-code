@@ -3,14 +3,14 @@
 use crate::eprint_raw;
 use crate::getopt::{Getopt, Opt};
 use crate::stream::{self, FdSource};
-use crate::sys::{self, Readable, EAGAIN, EINTR, EINVAL};
+use crate::sys::{self, EAGAIN, EINTR, EINVAL, Readable};
 use rustix::fd::{AsFd, OwnedFd};
 use rustix::fs::{Mode as FileMode, OFlags};
 use std::ffi::OsString;
 use std::net::Ipv4Addr;
 use std::time::{Duration, Instant};
 use udpxy_core::dstream::{self, DStream, Mode, ReadOpt};
-use udpxy_core::opt::{self, calc_buf_settings, UdpxrecOpt};
+use udpxy_core::opt::{self, UdpxrecOpt, calc_buf_settings};
 use udpxy_core::{appinfo, compat, cstr, ctime, log, mperror, tmlog, util};
 use udpxy_net::ifaddr;
 use udpxy_net::sock::{self, Membership, Socket};
@@ -87,7 +87,9 @@ pub fn main(args: &[OsString]) -> i32 {
             Opt::Flag('v', _) => o.is_verbose = true,
             Opt::Flag('b', Some(a)) => {
                 if o.end_time != 0 {
-                    eprint_raw("Cannot specify start-recording time after end-recording time has been set\n");
+                    eprint_raw(
+                        "Cannot specify start-recording time after end-recording time has been set\n",
+                    );
                 }
                 match ctime::a2time(&a, ctime::now()) {
                     Err(_) => {
@@ -473,11 +475,7 @@ fn wait_till(endtime: i64, update_sec: i32) -> i32 {
             now = ctime::now();
         }
     }
-    if unslept != 0 {
-        3
-    } else {
-        0
-    }
+    if unslept != 0 { 3 } else { 0 }
 }
 
 /// Open the destination like C: the permission bits are OR-ed into the open

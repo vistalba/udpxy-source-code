@@ -7,7 +7,7 @@
 4. No `unwrap`/`expect`/`panic!` where C returns an error. Impossible states: `// INFALLIBLE:` comment.
 5. No C library calls (ADR-015). `unsafe` only for raw system calls and descriptor ownership:
    `udpxy-net/src/raw.rs`, `udpxy-app/src/sys.rs` (`rt_sigprocmask`, `signalfd4`) and
-   `udpxy-app/src/udpxy/relay.rs` (fds 0/1 of a relay, `pre_exec` nice), each block with
+   `udpxy-app/src/udpxy/relay.rs` (fds 0/1 of a relay, `pre_exec` nice), `sys::daemonize` (`remove_var`), each block with
    `// SAFETY:` (enforced by `clippy::undocumented_unsafe_blocks`). No threads in the process (ADR-002).
 6. No signal handlers: block signals and read them from the `signalfd` (`sys::wait_ready`).
 7. C integer semantics: use `wrapping_*` / `checked_*` where C can overflow; keep C widths at boundaries.

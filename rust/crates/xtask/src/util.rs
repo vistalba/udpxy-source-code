@@ -97,7 +97,7 @@ pub fn http(
                     std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
                 ) =>
             {
-                break
+                break;
             }
             Err(e) => return Err(e.to_string()),
         }
@@ -186,9 +186,5 @@ impl Checks {
 }
 
 pub fn ensure(cond: bool, msg: impl FnOnce() -> String) -> Result<(), String> {
-    if cond {
-        Ok(())
-    } else {
-        Err(msg())
-    }
+    if cond { Ok(()) } else { Err(msg()) }
 }
