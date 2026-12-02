@@ -1,5 +1,17 @@
 # Handoff
 
+## Checkpoint fanout (2026-12-02) — branch `claude/rust-fanout`, image `:fanout`
+- Fan-out (ADR-016, `FANOUT.md`): one relay per channel, clients handed over by `SCM_RIGHTS`,
+  per-client output buffers (slow client > 8 MiB behind / stalled 5 s is disconnected alone).
+  `UDPXY_FANOUT=0` / legacy: one relay per client.
+- B11 (query > 255 → 414), B21 (log hint without `-m`), Edition 2024, CI action majors,
+  Dependabot.
+- Tests: legacy 106/106 (+7 +3), modern 159/159 (7 new fan-out cases, same results with
+  `UDPXY_FANOUT=0`), client matrix 14/14 incl. two players on one channel, docker-check green.
+- Benchmark (musl binaries from the images, 20 000 datagrams/s × 1316 B, 6 s, 3–5 runs):
+  10 clients one channel: CPU 3.05–3.20 s (`:pure`) → 1.18–1.23 s, RSS 7.6 → 1.4 MB, no loss;
+  1 client: CPU 0.23 → 0.25 s, no loss.
+
 ## Checkpoint pure (2026-12-01) — branch `claude/rust-pure`, image `:pure`
 - No C, C++ or shell code in the repository; the shipped binary uses pure-Rust crates only
   (rustix, syscalls, tz-rs). Relays by re-exec, signals via signalfd, `FROM scratch` image
