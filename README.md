@@ -124,55 +124,68 @@ Jellyfin) work.
 
 ## Performance
 
-Three builds compared, each a static musl binary from its own Docker build:
-**Original** (C udpxy 1.0-25.2, as in the old Alpine image), **Rust (legacy)** (the
-1:1 port, image `:legacy`) and **Modern** (this version, image `:latest`). Each scenario
-ran **10 times**, the three builds interleaved (run 1: A, B, C; run 2: A, B, C; …), 6 s
-per run, 1316-byte MPEG-TS datagrams over loopback multicast, on a shared 4-vCPU VM.
-Values: median [min – max]. Loss = data the worst client missed; CPU = server plus all
-relay processes; RAM = resident memory of all processes.
+The C original is the **baseline**; the two Rust builds are measured against it. Three
+builds, each a static musl binary from its own Docker build: **Original (C)** (udpxy
+1.0-25.2, as in the old Alpine image), **Rust (legacy)** (the 1:1 port, image `:legacy`)
+and **Modern** (this version, image `:latest`). Each scenario ran **10 times**, the three
+builds interleaved (run 1: A, B, C; run 2: A, B, C; …), 6 s per run, 1316-byte MPEG-TS
+datagrams over loopback multicast, on a shared 4-vCPU VM.
+
+**Improvement over the C original** (median of 10 runs; negative = less is better):
+
+| Scenario | CPU Rust (legacy) | CPU Modern | RAM Rust (legacy) | RAM Modern | Loss Original → Modern |
+|---|---|---|---|---|---|
+| S1 | ±0 % | **-47 %** | -31 % | **+8 %** | 27.78 % → **0.00 %** |
+| S2 | +8 % | **-68 %** | -25 % | **-77 %** | 0.00 % → **0.00 %** |
+| S3 | +9 % | **-60 %** | -25 % | **-78 %** | 13.09 % → **0.00 %** |
+| S4 | +3 % | **-73 %** | -27 % | **-66 %** | 6.30 % → **0.00 %** |
+
+Details per scenario — median [min – max]; Δ = change of the median against the C
+original (CPU and RAM in %, loss in percentage points). Loss = data the worst client
+missed; CPU = server plus all relay processes; RAM = resident memory of all processes.
 
 **S1 — one client, 210 Mbit/s**
 
-| Build | Loss % | CPU s | RAM MB |
-|---|---|---|---|
-| Original | 27.64 [23.89–30.43] | 0.48 [0.46–0.52] | 1.3 [1.2–1.3] |
-| Rust (legacy) | 24.67 [22.61–29.82] | 0.47 [0.45–0.51] | 1.0 [0.9–1.0] |
-| Modern | **0.00** [0.00–0.08] | **0.26** [0.24–0.28] | 1.4 [1.4–1.5] |
+| Build | Loss % | Δ loss | CPU s | Δ CPU | RAM MB | Δ RAM |
+|---|---|---|---|---|---|---|
+| Original (C) — baseline | 27.78 [26.43–31.28] | — | 0.43 [0.41–0.44] | — | 1.3 [1.2–1.3] | — |
+| Rust (legacy) | 27.35 [23.94–31.82] | -0.43 pp | 0.43 [0.42–0.47] | ±0 % | 0.9 [0.8–1.0] | -31 % |
+| **Modern** | 0.00 [0.00–0.00] | -27.78 pp | 0.23 [0.21–0.26] | -47 % | 1.4 [1.4–1.5] | +8 % |
 
 **S2 — ten clients on one channel, 52.6 Mbit/s each**
 
-| Build | Loss % | CPU s | RAM MB |
-|---|---|---|---|
-| Original | 0.00 [0.00–0.03] | 1.10 [1.03–1.28] | 6.3 [6.2–6.4] |
-| Rust (legacy) | 0.00 [0.00–0.11] | 1.17 [1.02–1.26] | 5.3 [4.6–5.6] |
-| Modern | **0.00** [0.00–0.00] | **0.34** [0.32–0.36] | **1.4** [1.4–1.5] |
+| Build | Loss % | Δ loss | CPU s | Δ CPU | RAM MB | Δ RAM |
+|---|---|---|---|---|---|---|
+| Original (C) — baseline | 0.00 [0.00–1.19] | — | 1.04 [0.91–1.18] | — | 6.4 [6.3–6.4] | — |
+| Rust (legacy) | 0.00 [0.00–0.23] | ±0 | 1.12 [0.97–1.17] | +8 % | 4.8 [4.3–5.2] | -25 % |
+| **Modern** | 0.00 [0.00–0.00] | ±0 | 0.33 [0.30–0.34] | -68 % | 1.5 [1.4–1.5] | -77 % |
 
 **S3 — ten clients on one channel, 210 Mbit/s each**
 
-| Build | Loss % | CPU s | RAM MB |
-|---|---|---|---|
-| Original | 12.58 [8.48–17.76] | 3.21 [3.05–3.34] | 6.4 [6.2–6.4] |
-| Rust (legacy) | 12.32 [10.15–14.65] | 3.33 [3.16–3.56] | 4.7 [4.6–5.6] |
-| Modern | **0.00** [0.00–0.00] | **1.25** [1.21–1.29] | **1.4** [1.4–1.5] |
+| Build | Loss % | Δ loss | CPU s | Δ CPU | RAM MB | Δ RAM |
+|---|---|---|---|---|---|---|
+| Original (C) — baseline | 13.09 [9.06–21.03] | — | 2.94 [2.85–3.13] | — | 6.4 [6.2–6.4] | — |
+| Rust (legacy) | 12.91 [11.22–17.86] | -0.18 pp | 3.19 [3.05–3.35] | +9 % | 4.8 [4.3–4.8] | -25 % |
+| **Modern** | 0.00 [0.00–1.37] | -13.09 pp | 1.17 [1.14–1.23] | -60 % | 1.4 [1.4–1.5] | -78 % |
 
 **S4 — ten clients on two channels (5 + 5), 210 Mbit/s each**
 
-| Build | Loss % | CPU s | RAM MB |
-|---|---|---|---|
-| Original | 4.50 [3.73–6.55] | 3.87 [3.78–4.24] | 6.4 [5.6–6.4] |
-| Rust (legacy) | 7.62 [4.47–10.70] | 3.91 [3.75–4.12] | 4.8 [4.4–5.6] |
-| Modern | **0.00** [0.00–0.00] | **1.02** [0.88–1.08] | **2.2** [2.1–2.2] |
+| Build | Loss % | Δ loss | CPU s | Δ CPU | RAM MB | Δ RAM |
+|---|---|---|---|---|---|---|
+| Original (C) — baseline | 6.30 [4.35–8.33] | — | 3.67 [3.44–3.97] | — | 6.4 [6.2–6.4] | — |
+| Rust (legacy) | 8.57 [6.47–13.27] | +2.27 pp | 3.77 [3.51–4.11] | +3 % | 4.7 [4.3–4.9] | -27 % |
+| **Modern** | 0.00 [0.00–0.00] | -6.30 pp | 1.00 [0.90–1.11] | -73 % | 2.2 [2.1–2.2] | -66 % |
 
 What makes the difference:
 
 * **Original and Rust (legacy) behave alike** — the port is faithful, including the
   limits: one `read` and one `write` per datagram and a 64 KiB receive buffer, so bursts
   overflow the socket and data is lost at high rates.
-* **Modern** reads all queued datagrams with one `recvmmsg` and writes them with one
+* **Modern** drains all queued datagrams after each wake-up and writes them with one
   `writev`, uses a 1 MiB receive buffer, and receives each channel only once for all its
-  clients (fan-out): no loss in any scenario, 46–74 % less CPU than the original, and memory that hardly
-  grows with the number of clients.
+  clients (fan-out): no loss in the median (worst single run: 1.37 % in S3), 60–73 %
+  less CPU, and memory that hardly grows with the
+  number of clients.
 
 Absolute numbers depend on the machine; the relations are what matter. Reproduce with
 `parity bench --bin Original=… --bin Modern=… --runs 10 --markdown` (see `AGENTS.md`).
