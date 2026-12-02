@@ -297,7 +297,8 @@ pub fn main(args: &[OsString]) -> i32 {
 }
 
 fn run(o: &mut UdpxrecOpt, args: &[OsString], no_daemon: bool, custom_log: bool) -> i32 {
-    if o.mcast_addr.is_empty() {
+    let default_ifc = o.mcast_addr.is_empty();
+    if default_ifc {
         o.mcast_addr = appinfo::IPV4_ALL.to_owned();
     }
     if !custom_log {
@@ -306,6 +307,10 @@ fn run(o: &mut UdpxrecOpt, args: &[OsString], no_daemon: bool, custom_log: bool)
         } else {
             log::Sink::Null
         });
+    }
+    if default_ifc && compat::modern() {
+        // B21: the kernel picks the interface of the default route
+        tmlog!("No multicast interface given (-m): joining on the default-route interface\n");
     }
     if sys::is_root() && !no_daemon {
         if log::is_stderr() {

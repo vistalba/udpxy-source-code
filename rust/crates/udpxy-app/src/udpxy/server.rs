@@ -465,6 +465,15 @@ fn read_command_modern(a: &mut Accepted, ctx: &mut ServerCtx, eof: bool) -> Read
         return ReadCmd::Done(3);
     }
     ctx.rq = rparse::Request::default();
+    // B11: the original silently cuts a tail (`?…`) after 255 bytes
+    let tail = rl.path.iter().position(|&c| c == b'?').map_or(0, |q| rl.path.len() - q);
+    if tail > rparse::MAX_TAIL_LEN {
+        send_raw(
+            fd,
+            &http::error_response(414, "query too long", &[], ctx.head_only),
+        );
+        return ReadCmd::Done(3);
+    }
     match rparse::parse_param(&rl.path) {
         Ok(rq) => {
             ctx.rq = rq;

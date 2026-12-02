@@ -1,4 +1,4 @@
-note = "tail > 255 chars on status"
+note = "tail > 255 chars on status: 414 (B11; legacy truncates)"
 kind = "server"
 app = "udpxy"
 args = ["-T", "-a", "127.0.0.1", "-p", "{PORT}", "-m", "127.0.0.1"]
