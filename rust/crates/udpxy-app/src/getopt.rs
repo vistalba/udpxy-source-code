@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2008-2018 Pavel V. Cherenkov (udpxy, original C version)
+// Copyright (C) 2026 vistalba (Rust port)
 //! POSIX `getopt(3)` in pure Rust, with the exact behaviour and messages of
 //! musl libc (the C library of the original Alpine image, ADR-007/ADR-015):
 //! no argument permutation (option parsing stops at the first operand),

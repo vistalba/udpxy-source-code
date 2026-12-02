@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2008-2018 Pavel V. Cherenkov (udpxy, original C version)
+// Copyright (C) 2026 vistalba (Rust port)
 //! `udpxy-healthcheck`: container health probe (new; not part of the original).
 //!
 //! Reads `UDPXY_OPTS` (or the command-line arguments, if given) with the same

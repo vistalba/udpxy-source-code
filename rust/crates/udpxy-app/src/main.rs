@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2008-2018 Pavel V. Cherenkov (udpxy, original C version)
+// Copyright (C) 2026 vistalba (Rust port)
 //! Entry point: dispatches on the program name like `chipmunk/main.c`.
 //! `udpxy` runs the relay daemon, `udpxrec` the recorder,
 //! `udpxy-healthcheck` the container health probe and `udpxy-relay` (started

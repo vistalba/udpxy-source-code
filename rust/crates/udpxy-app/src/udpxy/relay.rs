@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2008-2018 Pavel V. Cherenkov (udpxy, original C version)
+// Copyright (C) 2026 vistalba (Rust port)
 //! The relay process (`udp_relay` child part and `relay_traffic`).
 //!
 //! The original forks the server for every client. Here the server starts a

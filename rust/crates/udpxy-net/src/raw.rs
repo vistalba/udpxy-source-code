@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2008-2018 Pavel V. Cherenkov (udpxy, original C version)
+// Copyright (C) 2026 vistalba (Rust port)
 //! The few system calls `rustix` does not wrap, issued directly from Rust
 //! (`syscalls` crate: inline assembly, no C library): `recvmmsg`,
 //! `setsockopt(SO_RCVLOWAT)` and `ioctl(SIOCGIFADDR)`.

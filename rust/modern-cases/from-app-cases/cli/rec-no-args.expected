@@ -33,5 +33,5 @@ Examples:
 	write captured video to /videos/test2.mpg
 
   udpxy and udpxrec are Copyright (C) 2008-2018 Pavel V. Cherenkov and licensed under GNU GPLv3
-  Email: support@udpxy.com; Telegram: GigaX-discussions; Google+: udpxy community
+  Rust port Copyright (C) 2026 vistalba: https://github.com/vistalba/udpxy-source-code
 

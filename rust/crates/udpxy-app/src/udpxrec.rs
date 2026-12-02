@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2008-2018 Pavel V. Cherenkov (udpxy, original C version)
+// Copyright (C) 2026 vistalba (Rust port)
 //! `udpxrec`: record a multicast channel into a file (`udpxrec.c`).
 
 use crate::eprint_raw;
@@ -56,7 +59,7 @@ Examples:\n\
         o.nice_incr,
         o.mcast_refresh,
         appinfo::COPYRIGHT_NOTICE,
-        appinfo::CONTACT,
+        appinfo::contact(),
     ));
 }
 

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2008-2018 Pavel V. Cherenkov (udpxy, original C version)
+// Copyright (C) 2026 vistalba (Rust port)
 //! Local-time helpers with C semantics (`localtime_r`, `mktime`, `asctime`,
 //! `strftime`) and the original's `a2time` timespec parser.
 

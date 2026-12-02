@@ -1,0 +1,17 @@
+udpxy-rust
+Copyright (C) 2026 vistalba — Rust port (refactored and extended):
+https://github.com/vistalba/udpxy-source-code
+
+Based on udpxy and udpxrec 1.0-25.2
+Copyright (C) 2008-2018 Pavel V. Cherenkov
+
+This program is free software: you can redistribute it and/or modify it under
+the terms of the GNU General Public License as published by the Free Software
+Foundation, either version 3 of the License, or (at your option) any later
+version. See LICENSE. It is distributed WITHOUT ANY WARRANTY.
+
+The binary contains code of third-party Rust crates, the Rust standard library
+and musl libc under permissive licenses (MIT, Apache-2.0, BSD-2-Clause); see
+THIRD-PARTY-LICENSES.txt in the image (/usr/share/licenses/udpxy-rust/).
+Source code of every published image: the repository above at the commit in
+the image label org.opencontainers.image.revision.

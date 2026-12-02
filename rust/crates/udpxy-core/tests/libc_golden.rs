@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2008-2018 Pavel V. Cherenkov (udpxy, original C version)
+// Copyright (C) 2026 vistalba (Rust port)
 //! The pure-Rust C semantics (`udpxy_core::cstr`) against results recorded
 //! from musl libc (Alpine, the original image's C library):
 //! `tests/data/musl-libc.jsonl` (12 000+ inputs, fixed edge cases and random strings).

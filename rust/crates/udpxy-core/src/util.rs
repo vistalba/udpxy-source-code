@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2008-2018 Pavel V. Cherenkov (udpxy, original C version)
+// Copyright (C) 2026 vistalba (Rust port)
 //! Size parsers (`a2double`, `a2int64`, `a2size`) and environment readers
 //! (`get_timeval`, `get_flagval`, `get_sizeval`) from `util.c`.
 

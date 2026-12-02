@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 vistalba (Rust port)
 //! `parity` – record ground truth from the C udpxy and replay it against any build.
 //!
 //! ```text

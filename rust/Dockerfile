@@ -2,7 +2,7 @@
 #
 # Same binary path, same configuration variable:
 #   docker run -d --network host -e UDPXY_OPTS="-T -p 4022 -c 30" udpxy-rust
-# Build context: this directory (rust/).
+# Build context: the repository root (`docker build -f rust/Dockerfile .`).
 #
 # The runtime image is FROM scratch: it contains nothing but the statically
 # linked Rust binary (plus the udpxrec / udpxy-healthcheck names for it) —
@@ -25,9 +25,10 @@ RUN case "${TARGETPLATFORM:-linux/amd64}" in \
  && echo "$t" > /rust-target \
  && rustup target add "$t"
 WORKDIR /src
-COPY Cargo.toml Cargo.lock clippy.toml ./
-COPY .cargo ./.cargo
-COPY crates ./crates
+COPY rust/Cargo.toml rust/Cargo.lock rust/clippy.toml ./
+COPY rust/.cargo ./.cargo
+COPY rust/crates ./crates
+COPY LICENSE NOTICE /
 # The host's own target uses rust-lld too, so no C linker is needed at all.
 RUN t=$(cat /rust-target) \
  && T=$(echo "$t" | tr 'a-z-' 'A-Z_') \
@@ -39,13 +40,18 @@ RUN t=$(cat /rust-target) \
  && cp "target/$t/release/udpxy" /out/usr/local/bin/udpxy \
  && ln -s udpxy /out/usr/local/bin/udpxrec \
  && ln -s udpxy /out/usr/local/bin/udpxy-healthcheck \
- && target/release/xtask setcap /out/usr/local/bin/udpxy
+ && target/release/xtask setcap /out/usr/local/bin/udpxy \
+ && target/release/xtask licenses /out/usr/share/licenses/udpxy-rust "$t"
 
 FROM scratch
+# Commit of the source code (GPL: corresponding source); set by CI.
+ARG REVISION=unknown
 LABEL org.opencontainers.image.title="udpxy-rust" \
-      org.opencontainers.image.description="udpxy (UDP multicast to HTTP relay) and udpxrec in pure Rust; FROM scratch" \
+      org.opencontainers.image.description="udpxy (UDP multicast to HTTP relay) and udpxrec, Rust port by vistalba of udpxy by Pavel V. Cherenkov" \
+      org.opencontainers.image.authors="vistalba" \
       org.opencontainers.image.licenses="GPL-3.0-or-later" \
-      org.opencontainers.image.source="https://github.com/vistalba/udpxy-source-code"
+      org.opencontainers.image.source="https://github.com/vistalba/udpxy-source-code" \
+      org.opencontainers.image.revision="${REVISION}"
 COPY --from=builder /out/ /
 ENV PATH=/usr/local/bin
 

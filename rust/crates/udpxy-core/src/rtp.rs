@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2008-2018 Pavel V. Cherenkov (udpxy, original C version)
+// Copyright (C) 2026 vistalba (Rust port)
 //! RTP (RFC 3550) helpers from `rtp.c`.
 //!
 //! The C code reads header bytes through `char`, which is signed on x86 and

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 vistalba (Rust port)
 //! Deterministic multicast payloads.
 
 const TS_PKT: usize = 188;

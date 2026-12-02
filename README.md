@@ -1,15 +1,17 @@
 # udpxy-rust
 
 **udpxy** (UDP multicast → HTTP relay) and **udpxrec** (multicast recorder) in pure Rust —
-a drop-in replacement for the C original (udpxy 1.0-25.2) and its Docker image
-`vistalba/udpxy`.
+a drop-in replacement for the C original and its Docker image `vistalba/udpxy`.
+
+Rust port (refactored and extended) by **vistalba**, based on udpxy 1.0-25.2 by
+Pavel V. Cherenkov. Licensed under the GPL, version 3 or later (see [License](#license)).
 
 * Same command line, `UDPXY_*` variables and endpoints (`/udp/`, `/rtp/`, `/status/`,
   `/restart/`). Default is clean HTTP/1.1 with the bugs of the original fixed;
   `UDPXY_COMPAT=legacy` reproduces the original byte for byte.
 * A channel watched by several clients is received and processed **once** (fan-out);
   a slow client never delays the others.
-* No C code, no C library calls; runtime image `FROM scratch`, about 1 MB.
+* No C code, no C library calls; runtime image `FROM scratch`, about 1.3 MB (binary + license texts).
 * Tested against 106 cases recorded from the C original, 159 cases of the modern
   behaviour and real players (Plex/Jellyfin ffmpeg patterns, VLC, iOS, browser).
 
@@ -20,7 +22,7 @@ Developer and agent documentation: [`AGENTS.md`](AGENTS.md).
 ```yaml
 services:
   udpxy:
-    image: ghcr.io/vistalba/udpxy-rust:fanout   # was: vistalba/udpxy:latest
+    image: ghcr.io/vistalba/udpxy-rust:latest   # was: vistalba/udpxy:latest
     network_mode: host                          # multicast needs the host network
     restart: unless-stopped
     environment:
@@ -46,8 +48,9 @@ Switching over: pull the new image, `docker stop udpxy && docker rename udpxy ud
 start the new container with the same `UDPXY_OPTS` and network, check `/status/` and a
 channel. Rollback: remove the new container, rename the old one back, start it.
 
-Image tags: `security` → `optimized` → `modern` → `pure` → `fanout` (each builds on the
-previous one; `fanout` is the current state).
+Only the `latest` tag is supported. The behaviour is chosen with the environment
+variables below (e.g. `UDPXY_COMPAT=legacy` for the exact original, `UDPXY_FANOUT=0`
+for one process per client).
 
 ## Configuration
 
@@ -112,7 +115,7 @@ Jellyfin) work.
 
 20 000 datagrams/s × 1316 bytes (210 Mbit/s per client), musl builds:
 
-| Clients on one channel | C original | `:pure` | `:fanout` |
+| Clients on one channel | C original | `UDPXY_FANOUT=0` | default (fan-out) |
 |---|---|---|---|
 | 10 — loss | 12.7 % | 0 | 0 |
 | 10 — CPU / RAM | — | 3.1 s / 7.6 MB | 1.2 s / 1.4 MB |
@@ -129,18 +132,29 @@ cargo build --release                 # target/release/udpxy (Rust ≥ 1.87)
 ln -s udpxy target/release/udpxrec
 target/release/udpxy -T -p 4022 -m eth1
 
-docker build -t udpxy-rust rust/
-docker buildx build --platform linux/amd64,linux/arm64,linux/arm/v7 -t udpxy-rust rust/
+docker build -f rust/Dockerfile -t udpxy-rust .
+docker buildx build -f rust/Dockerfile --platform linux/amd64,linux/arm64,linux/arm/v7 -t udpxy-rust .
 ```
 
 Static ARM builds: `rustup target add armv7-unknown-linux-musleabihf`, then
 `CARGO_TARGET_ARMV7_UNKNOWN_LINUX_MUSLEABIHF_LINKER=rust-lld cargo build --release
 --target armv7-unknown-linux-musleabihf -p udpxy-app`.
 
-The workflow `docker-rust` pushes `ghcr.io/<owner>/udpxy-rust:<tag>` when started manually
-with *push = true*.
+The workflow `docker-rust` pushes `ghcr.io/<owner>/udpxy-rust:latest` (and the commit
+SHA) when started manually with *push = true*.
 
 ## License
 
-GPL-3.0-or-later, like the original ([`LICENSE`](LICENSE)). The C sources are in the git
-history up to commit `a51ed13`.
+* udpxy-rust — Copyright (C) 2026 vistalba (Rust port).
+* udpxy — Copyright (C) 2008-2018 Pavel V. Cherenkov (original C version).
+
+GNU General Public License, version 3 or (at your option) any later version
+([`LICENSE`](LICENSE), [`NOTICE`](NOTICE)). The Rust port is a derived work of udpxy and
+therefore under the same license. The original C sources are in the git history up to
+commit `a51ed13`.
+
+The image contains the license texts in `/usr/share/licenses/udpxy-rust/`: `LICENSE`,
+`NOTICE` and `THIRD-PARTY-LICENSES.txt` (Rust crates rustix, linux-raw-sys, bitflags,
+syscalls, tz-rs; the Rust standard library; musl libc — all MIT, Apache-2.0 or
+BSD-2-Clause, compatible with the GPL). The label `org.opencontainers.image.revision`
+names the exact source commit of each image.

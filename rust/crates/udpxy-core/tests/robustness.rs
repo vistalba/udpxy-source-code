@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2008-2018 Pavel V. Cherenkov (udpxy, original C version)
+// Copyright (C) 2026 vistalba (Rust port)
 //! Robustness: every parser accepts arbitrary input without panicking.
 //! (Network-facing input: HTTP requests and multicast datagrams.)
 

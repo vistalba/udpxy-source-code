@@ -1,5 +1,6 @@
 # AGENTS.md — working on udpxy-rust
 
+Rust port by vistalba of udpxy by Pavel V. Cherenkov (GPL-3.0-or-later).
 User-facing documentation is in [`README.md`](README.md). This file is for developers and
 coding agents: constraints, architecture, rules, decisions, tests.
 
@@ -23,11 +24,11 @@ coding agents: constraints, architecture, rules, decisions, tests.
 | `rust/crates/udpxy-net` | Sockets (rustix): listener, multicast/SSM, interface lookup; `raw.rs` = syscalls rustix lacks (`recvmmsg`, `SO_RCVLOWAT`, `SIOCGIFADDR`) |
 | `rust/crates/udpxy-app` | The binary, dispatched on `argv[0]`: `udpxy`, `udpxrec`, `udpxy-healthcheck`, `udpxy-relay` (internal) |
 | `rust/crates/udpxy-parity` | Test harness (not shipped): `parity record/replay/bench` |
-| `rust/crates/xtask` | Automation (not shipped): `cargo xtask setcap / docker-check / clients` |
+| `rust/crates/xtask` | Automation (not shipped): `cargo xtask setcap / licenses / docker-check / clients` |
 | `rust/app-cases/` | 106 cases recorded from the C original (Alpine/musl build) — golden files |
 | `rust/optimized-cases/`, `rust/hardening-cases/` | Intended changes of those stages (legacy mode) |
 | `rust/modern-cases/` | Default (modern) behaviour, incl. `new/fanout/` |
-| `rust/Dockerfile` | Builder cross-compiles with `rust-lld`; runtime `FROM scratch` |
+| `rust/Dockerfile` | Context = repository root. Builder cross-compiles with `rust-lld`; runtime `FROM scratch` with the license bundle |
 | `.github/workflows/` | `rust.yml` (fmt, clippy, tests, MSRV, ARM via QEMU, parity, clients, audit), `docker-rust.yml` (drop-in check, multi-arch build, push on dispatch) |
 
 ## Architecture
@@ -150,10 +151,12 @@ Code comments refer to these IDs. Status in modern mode unless noted.
 | C4 | `-r`/`-w` file I/O | not ported (not in the production build) |
 | C5, C6 | glibc vs musl `getopt` / `strtol` differences | musl semantics everywhere; flag words in modern |
 
-## Branches and images
+## Releases and attribution
 
-Each stage builds on the previous one; images `ghcr.io/vistalba/udpxy-rust:<tag>`:
-`claude/rust-migration-plan-sjwqdl` (port), `claude/rust-security-hardening` (`:security`),
-`claude/rust-optimized` (`:optimized`), `claude/rust-modern` (`:modern`),
-`claude/rust-pure` (`:pure`), `claude/rust-fanout` (`:fanout`, current). Nothing is merged
-into `master` yet.
+* Only `ghcr.io/vistalba/udpxy-rust:latest` is documented; other tags are private test
+  builds and must not appear in the docs. Behaviour differences are configured by the
+  documented environment variables, not by tags.
+* Every source file starts with an SPDX header (`GPL-3.0-or-later`), the copyright of the
+  original author (files derived from the C code) and `Copyright (C) 2026 vistalba (Rust port)`.
+  Keep `LICENSE`, `NOTICE` and the license bundle in the image (`cargo xtask licenses`).
+* All repository content (code, comments, docs, case notes, commit messages) is English.

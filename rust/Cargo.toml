@@ -6,6 +6,8 @@ members = ["crates/udpxy-core", "crates/udpxy-net", "crates/udpxy-app", "crates/
 version = "1.0.25"
 edition = "2024"
 license = "GPL-3.0-or-later"
+authors = ["vistalba (Rust port)", "Pavel V. Cherenkov (original udpxy)"]
+repository = "https://github.com/vistalba/udpxy-source-code"
 rust-version = "1.87"
 
 [workspace.dependencies]

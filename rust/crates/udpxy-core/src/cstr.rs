@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2008-2018 Pavel V. Cherenkov (udpxy, original C version)
+// Copyright (C) 2026 vistalba (Rust port)
 //! C library semantics the original relies on — implemented in pure Rust.
 //!
 //! The functions reproduce **musl libc** (the C library of the Alpine image the

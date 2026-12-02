@@ -1,7 +1,11 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 vistalba (Rust port)
 //! `cargo xtask`: project automation in Rust (no shell scripts).
 //!
 //! - `setcap FILE`            give FILE the permitted file capability
 //!   `cap_net_bind_service` (used by the Dockerfile; replaces `setcap(8)`)
+//! - `licenses DIR [TARGET]` license files for the image (GPL, NOTICE,
+//!   third-party license texts)
 //! - `docker-check [IMAGE]`   build the image and prove the drop-in: every
 //!   recorded case against the binary from the image (also arm64/arm/v7 under
 //!   QEMU with `ARCHES="arm64 arm/v7"`), plus container smoke tests
@@ -13,6 +17,7 @@
 
 mod clients;
 mod docker;
+mod licenses;
 mod setcap;
 mod util;
 
@@ -24,6 +29,10 @@ fn main() -> ExitCode {
         Some("setcap") => match args.get(1) {
             Some(f) => setcap::net_bind_service(f),
             None => Err("usage: cargo xtask setcap FILE".to_owned()),
+        },
+        Some("licenses") => match args.get(1) {
+            Some(d) => licenses::write(d, args.get(2).map(String::as_str)),
+            None => Err("usage: cargo xtask licenses DIR [TARGET]".to_owned()),
         },
         Some("docker-check") => {
             docker::check(args.get(1).map_or("udpxy-rust:test", String::as_str))

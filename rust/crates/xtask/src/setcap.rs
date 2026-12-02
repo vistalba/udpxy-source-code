@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 vistalba (Rust port)
 //! `setcap cap_net_bind_service=p FILE` in Rust: writes the
 //! `security.capability` extended attribute (`struct vfs_cap_data`, revision 2,
 //! little endian): permitted = CAP_NET_BIND_SERVICE, inheritable = none, the

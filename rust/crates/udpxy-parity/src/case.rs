@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 vistalba (Rust port)
 //! Case specifications (`app-cases/<kind>/<name>.toml`).
 
 use serde::Deserialize;

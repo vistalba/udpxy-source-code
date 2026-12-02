@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 vistalba (Rust port)
 //! Execute one case against a binary and produce its normalized transcript.
 
 use crate::case::{Case, Kind, Spec, Step};

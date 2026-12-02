@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 vistalba (Rust port)
 //! `cargo xtask clients [IMAGE]`: real players and engines against udpxy
 //! (modern mode).
 //!

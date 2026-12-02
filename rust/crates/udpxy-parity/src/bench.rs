@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 vistalba (Rust port)
 //! `parity bench`: load test of one udpxy binary. N HTTP clients relay the same
 //! multicast group while a sender pushes TS datagrams at a fixed rate; reports
 //! delivered bytes, loss and the CPU time / RSS of the server and its relays.

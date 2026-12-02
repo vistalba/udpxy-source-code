@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2008-2018 Pavel V. Cherenkov (udpxy, original C version)
+// Copyright (C) 2026 vistalba (Rust port)
 //! The original's logging: `tmfprintf` (timestamp + pid tag + message) to the
 //! application log (`g_flog`: /dev/null, stderr or a `-l` file) and `mperror`
 //! (message + `strerror`, also sent to syslog).

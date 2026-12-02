@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 vistalba (Rust port)
 //! `cargo xtask docker-check [IMAGE]`: the drop-in proof for the image.
 //!
 //! 1. build the image, take the binary out of it;
@@ -29,8 +31,10 @@ pub fn check(image: &str) -> Result<(), String> {
 fn check_in(image: &str, root: &Path, work: &Path) -> Result<(), String> {
     println!("== build image {image}");
     let flags = util::build_flags();
-    let mut b = docker(&["build", "-q", "-t", image]);
-    b.args(&flags).arg(root);
+    let dockerfile = root.join("Dockerfile");
+    let context = root.join("..");
+    let mut b = docker(&["build", "-q", "-t", image, "-f"]);
+    b.arg(&dockerfile).args(&flags).arg(&context);
     run(&mut b)?;
 
     println!("== extract binary");
@@ -60,8 +64,10 @@ fn check_in(image: &str, root: &Path, work: &Path) -> Result<(), String> {
             "-o",
         ]);
         b.arg(format!("type=local,dest={}", out.display()))
+            .arg("-f")
+            .arg(&dockerfile)
             .args(&flags)
-            .arg(root);
+            .arg(&context);
         run(&mut b)?;
         replay_all(root, &out.join("usr/local/bin/udpxy"), true)?;
     }
@@ -160,6 +166,20 @@ fn smoke(image: &str) -> Result<(), String> {
         ]))
         .map(|_| ()),
     );
+    checks.check("license files in the image", {
+        let id = run(&mut docker(&["create", image]))?.trim().to_owned();
+        let dir = std::env::temp_dir().join(format!("udpxy-lic-{}", std::process::id()));
+        let r = run(docker(&["cp", &format!("{id}:/usr/share/licenses/udpxy-rust")]).arg(&dir));
+        let _ = docker(&["rm", &id]).output();
+        let ok = r.is_ok()
+            && ["LICENSE", "NOTICE", "THIRD-PARTY-LICENSES.txt"]
+                .iter()
+                .all(|f| dir.join(f).is_file());
+        let _ = std::fs::remove_dir_all(&dir);
+        ensure(ok, || {
+            "missing in /usr/share/licenses/udpxy-rust".to_owned()
+        })
+    });
     checks.check(
         "runs as uid 10001",
         container_uid(SMOKE).and_then(|u| ensure(u == 10001, || format!("uid {u}"))),

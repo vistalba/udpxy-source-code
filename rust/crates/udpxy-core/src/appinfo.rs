@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2008-2018 Pavel V. Cherenkov (udpxy, original C version)
+// Copyright (C) 2026 vistalba (Rust port)
 //! Version and identity strings (`extrn.c`, `mk_app_info`).
 //!
 //! The values mirror `chipmunk/VERSION`, `BUILD`, `PATCH` and `BLDTYPE`; a unit
@@ -13,6 +16,19 @@ pub const COPYRIGHT_NOTICE: &str =
     "udpxy and udpxrec are Copyright (C) 2008-2018 Pavel V. Cherenkov and licensed under GNU GPLv3";
 pub const CONTACT: &str =
     "Email: support@udpxy.com; Telegram: GigaX-discussions; Google+: udpxy community";
+/// Shown instead of [`CONTACT`] in modern mode: the Rust port is maintained
+/// by vistalba, not by the original author.
+pub const PORT_NOTICE: &str =
+    "Rust port Copyright (C) 2026 vistalba: https://github.com/vistalba/udpxy-source-code";
+
+/// Contact / maintainer line of the usage text.
+pub fn contact() -> &'static str {
+    if crate::compat::modern() {
+        PORT_NOTICE
+    } else {
+        CONTACT
+    }
+}
 pub const IPV4_ALL: &str = "0.0.0.0";
 
 /// `get_sysinfo`: `sysname release machine` from `uname(2)`.

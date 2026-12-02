@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2008-2018 Pavel V. Cherenkov (udpxy, original C version)
+// Copyright (C) 2026 vistalba (Rust port)
 //! Behaviour switch: modern (default) or `UDPXY_COMPAT=legacy`.
 //!
 //! The modern mode fixes the likely issues of the original (issue IDs in `AGENTS.md`)

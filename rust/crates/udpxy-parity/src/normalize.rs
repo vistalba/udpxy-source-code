@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 vistalba (Rust port)
 //! Remove run-dependent noise (PIDs, ports, timestamps, uname) from recorded output.
 
 use regex::Regex;

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 vistalba (Rust port)
 //! Helpers: running commands, minimal HTTP client, multicast sender.
 
 use std::io::{Read, Write};

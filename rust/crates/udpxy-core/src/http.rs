@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2008-2018 Pavel V. Cherenkov (udpxy, original C version)
+// Copyright (C) 2026 vistalba (Rust port)
 //! HTTP/1.1 request line parsing and response heads (modern mode).
 //!
 //! udpxy only needs the request line: method, target and version. Header
