@@ -19,9 +19,13 @@ pub const MAX_DATAGRAM: usize = 65536;
 /// `upxfmt_t`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StreamType {
+    /// Not yet detected.
     Unknown,
+    /// Plain MPEG-TS.
     Ts,
+    /// MPEG-TS carried in RTP (headers removed for the client).
     RtpTs,
+    /// Neither TS nor RTP: relayed unchanged.
     Raw,
 }
 
@@ -102,6 +106,7 @@ impl DStream {
         }
     }
 
+    /// The detected stream type.
     pub fn stream_type(&self) -> StreamType {
         self.stype
     }
@@ -188,7 +193,9 @@ impl DStream {
 /// `EINTR` is retried by the source).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReadOutcome {
+    /// A datagram of this many bytes.
     Data(usize),
+    /// An empty datagram (or end of input).
     Eof,
     /// `EAGAIN`: receive timeout.
     TimedOut,
@@ -198,6 +205,7 @@ pub enum ReadOutcome {
 
 /// A datagram source (multicast socket).
 pub trait PacketSource {
+    /// Read one datagram into `buf`.
     fn read(&mut self, buf: &mut [u8]) -> ReadOutcome;
     /// Descriptor number for log messages.
     fn fd(&self) -> i32;

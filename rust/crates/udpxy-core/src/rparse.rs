@@ -20,7 +20,9 @@ pub const DBUF_SZ: usize = 2048;
 /// A parsed request: `cmd/param?tail`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Request {
+    /// Command: `udp`, `rtp`, `status`, `restart`.
     pub cmd: String,
+    /// Parameter after the command (e.g. `239.1.1.1:5000`).
     pub param: String,
     /// Starts with `?` when present.
     pub tail: String,
@@ -54,6 +56,15 @@ pub const EOVERFLOW: i32 = 75;
 pub const EINVAL: i32 = 22;
 
 /// `parse_param`: split `[/]cmd[/param[?tail]]`.
+///
+/// # Errors
+/// `EOVERFLOW` when the command or the parameter is too long.
+///
+/// ```
+/// use udpxy_core::rparse::parse_param;
+/// let rq = parse_param(b"udp/239.1.1.1:5000?name=SRF1").unwrap();
+/// assert_eq!((rq.cmd.as_str(), rq.param.as_str(), rq.tail.as_str()), ("udp", "239.1.1.1:5000", "?name=SRF1"));
+/// ```
 pub fn parse_param(s: &[u8]) -> Result<Request, i32> {
     let slen = s.len();
     let mut rq = Request::default();
@@ -99,7 +110,9 @@ pub fn parse_param(s: &[u8]) -> Result<Request, i32> {
 pub struct Relay {
     /// SSM source (empty: none).
     pub src_addr: String,
+    /// Multicast group address (text).
     pub mcast_addr: String,
+    /// Multicast port.
     pub port: u16,
 }
 
@@ -107,7 +120,16 @@ pub struct Relay {
 pub const IPADDR_STR_SIZE: usize = 16;
 
 /// `parse_udprelay`: `[src@]addr<sep>port` with `sep` one of `:%~+-^`.
-/// Errors: 1 = no address/separator, 3 = bad port, `-EINVAL` = source too long.
+///
+/// # Errors
+/// 1 = no address/separator, 3 = bad port, `-EINVAL` = empty or too long source.
+///
+/// ```
+/// use udpxy_core::rparse::parse_udprelay;
+/// let r = parse_udprelay("10.0.0.9@232.1.1.1%5000").unwrap();
+/// assert_eq!((r.src_addr.as_str(), r.mcast_addr.as_str(), r.port), ("10.0.0.9", "232.1.1.1", 5000));
+/// assert_eq!(parse_udprelay("239.1.1.1"), Err(3));
+/// ```
 pub fn parse_udprelay(param: &str) -> Result<Relay, i32> {
     const SEP: &[u8] = b":%~+-^";
     const MAX_PORT: i32 = 65535;

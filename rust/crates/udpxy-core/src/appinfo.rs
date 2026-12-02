@@ -6,18 +6,24 @@
 //! The values mirror `chipmunk/VERSION`, `BUILD`, `PATCH` and `BLDTYPE`; a unit
 //! test keeps them in sync when the C tree is present.
 
+/// Version of the original udpxy this port is based on.
 pub const VERSION: &str = "1.0";
+/// Build number of the original.
 pub const BUILDNUM: i32 = 25;
+/// Patch level of the original.
 pub const PATCH: i32 = 2;
+/// Build type shown in the version banner.
 pub const BUILD_TYPE: &str = "prod";
 /// The default `make` target builds with `TRACE_MODULE` → "standard".
 pub const COMPILE_MODE: &str = "standard";
+/// Copyright notice of the original, shown in the usage text.
 pub const COPYRIGHT_NOTICE: &str =
     "udpxy and udpxrec are Copyright (C) 2008-2018 Pavel V. Cherenkov and licensed under GNU GPLv3";
 /// Maintainer line of the usage text (the original's contact line named the
 /// original author's support channels).
 pub const PORT_NOTICE: &str =
     "Rust port Copyright (C) 2026 vistalba: https://github.com/vistalba/udpxy-source-code";
+/// The IPv4 wildcard address (`INADDR_ANY`) as text.
 pub const IPV4_ALL: &str = "0.0.0.0";
 
 /// `get_sysinfo`: `sysname release machine` from `uname(2)`.

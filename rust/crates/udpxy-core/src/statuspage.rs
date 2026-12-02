@@ -11,24 +11,36 @@ use std::fmt::Write as _;
 /// One active client (subset of `struct client_ctx`).
 #[derive(Debug, Clone, Default)]
 pub struct ClientInfo {
+    /// Process id of the relay serving the client.
     pub pid: i32,
+    /// Client address.
     pub src_addr: String,
+    /// Client port.
     pub src_port: u16,
+    /// Multicast group.
     pub mcast_addr: String,
+    /// Multicast port.
     pub mcast_port: u16,
+    /// URL tail (`?…`) sent by the client.
     pub tail: String,
     /// `tput_stat`: sender id, bytes, seconds.
     pub sender_id: i32,
+    /// Bytes in the last statistics period.
     pub nbytes: f64,
+    /// Seconds of the last statistics period.
     pub nsec: f64,
 }
 
 /// Server data shown on the page.
 #[derive(Debug, Clone)]
 pub struct ServerInfo<'a> {
+    /// Process id of the server.
     pub pid: u32,
+    /// Listen address.
     pub listen_addr: &'a str,
+    /// Listen port.
     pub listen_port: u16,
+    /// Multicast interface address.
     pub mcast_ifc_addr: &'a str,
     /// Slots in table order (`ctx->cl[0..clmax]`); `None` = free slot.
     pub clients: &'a [Option<ClientInfo>],
@@ -39,6 +51,7 @@ pub struct ServerInfo<'a> {
 /// Page variants (`MSO_*`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Page {
+    /// The status page.
     Status,
     /// `MSO_RESTART | MSO_SKIP_CLIENTS`.
     Restart,

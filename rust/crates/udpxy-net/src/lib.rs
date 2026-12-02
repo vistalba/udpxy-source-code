@@ -3,6 +3,8 @@
 // Copyright (C) 2026 vistalba (Rust port)
 //! Socket layer of udpxy, ported from `chipmunk/netop.c` and `chipmunk/ifaddr.c`.
 
+#![deny(missing_docs)]
+
 pub mod ifaddr;
 pub mod netlink;
 pub mod sock;

@@ -91,6 +91,44 @@ jobs:
       - name: Benchmark
         run: ./target/release/parity bench --bin target/release/udpxy --clients 10 --seconds 5 --rate 5000
 
+  coverage:
+    # Line coverage of the shipped crates: unit, property and doc tests plus
+    # every recorded case replayed against an instrumented binary (server,
+    # relays and udpxrec all write profiles).
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: llvm-tools-preview
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-llvm-cov
+      - name: Enable multicast on loopback
+        run: sudo ip link set lo multicast on
+      - name: Tests and cases with instrumentation
+        run: |
+          source <(cargo llvm-cov show-env --sh)
+          cargo llvm-cov clean --workspace
+          cargo test --workspace
+          cargo build --workspace
+          ./target/debug/parity replay --bin target/debug/udpxy
+          IGNORE='(xtask|udpxy-parity)/'
+          cargo llvm-cov report --ignore-filename-regex "$IGNORE" --lcov --output-path lcov.info
+          {
+            echo '### Coverage (shipped crates)'
+            echo '```'
+            cargo llvm-cov report --ignore-filename-regex "$IGNORE" --summary-only
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lcov
+          path: rust/lcov.info
+
   clients:
     # Real players/engines against the default (modern) mode: ffprobe/ffmpeg
     # (Jellyfin, Plex), VLC (also VLC for iOS), iOS AppleCoreMedia headers,

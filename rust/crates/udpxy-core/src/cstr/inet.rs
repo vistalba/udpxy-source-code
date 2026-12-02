@@ -7,6 +7,14 @@ use super::*;
 
 /// musl `inet_aton`: up to four parts (`a`, `a.b`, `a.b.c`, `a.b.c.d`), each
 /// decimal, octal (`0…`) or hex (`0x…`); nothing may follow the address.
+///
+/// ```
+/// use std::net::Ipv4Addr;
+/// use udpxy_core::cstr::inet_aton;
+/// assert_eq!(inet_aton("239.1.1.1"), Some(Ipv4Addr::new(239, 1, 1, 1)));
+/// assert_eq!(inet_aton("0x7f.1"), Some(Ipv4Addr::new(127, 0, 0, 1)));
+/// assert_eq!(inet_aton("1.2.3.4 "), None);
+/// ```
 pub fn inet_aton(s: &str) -> Option<Ipv4Addr> {
     let mut b = c_str(s.as_bytes());
     let mut a: [CULong; 4] = [0; 4];

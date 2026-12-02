@@ -15,7 +15,9 @@ use std::sync::Mutex;
 pub enum Sink {
     /// Default without `-v`/`-l`: everything is discarded.
     Null,
+    /// Standard error (`-v` without `-l`).
     Stderr,
+    /// The log file given with `-l`.
     File(File),
 }
 
@@ -51,8 +53,11 @@ pub fn is_stderr() -> bool {
 
 /// Log destination for a child process (its standard error).
 pub enum ChildSink {
+    /// Discard the child's log.
     Null,
+    /// The child writes to the inherited standard error.
     Inherit,
+    /// The child writes to a duplicate of the log file.
     File(File),
 }
 
@@ -132,7 +137,9 @@ pub fn perror(err: i32, args: fmt::Arguments<'_>) {
 
 /// syslog priorities used by the original.
 pub const LOG_ERR: i32 = 3;
+/// syslog priority `LOG_NOTICE`.
 pub const LOG_NOTICE: i32 = 5;
+/// syslog facility `LOG_LOCAL0`.
 pub const LOG_LOCAL0: i32 = 16 << 3;
 
 static SYSLOG_IDENT: Mutex<Option<&'static str>> = Mutex::new(None);

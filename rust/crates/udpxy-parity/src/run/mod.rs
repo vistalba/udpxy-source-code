@@ -59,6 +59,10 @@ fn command(ctx: &Ctx<'_>, spec: &Spec, port: Option<u16>, out: Option<&Path>) ->
     cmd.env("PATH", "/usr/bin:/bin");
     cmd.env("TZ", "UTC");
     cmd.env("LC_ALL", "C");
+    // Coverage runs: instrumented binaries write their profiles here.
+    if let Some(v) = std::env::var_os("LLVM_PROFILE_FILE") {
+        cmd.env("LLVM_PROFILE_FILE", v);
+    }
     for (k, v) in ctx.extra_env {
         cmd.env(k, v);
     }

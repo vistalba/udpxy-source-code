@@ -6,12 +6,18 @@
 
 use crate::tmlog;
 
+/// First byte of every MPEG-TS packet.
 pub const MPEG_TS_SIG: u8 = 0x47;
+/// Smallest RTP datagram considered.
 pub const RTP_MIN_SIZE: usize = 4;
+/// Size of the fixed RTP header.
 pub const RTP_HDR_SIZE: usize = 12;
 const RTP_VER2: u8 = 2;
+/// RTP payload type MPEG audio.
 pub const P_MPGA: u8 = 0x0E;
+/// RTP payload type MPEG video.
 pub const P_MPGV: u8 = 0x20;
+/// RTP payload type MPEG-TS.
 pub const P_MPGTS: u8 = 0x21;
 
 /// `RTP_verify`: true if `buf` starts with an RTP v2 header carrying MPEG audio,
@@ -80,6 +86,14 @@ fn hdrlen_rfc3550(buf: &[u8]) -> Result<usize, HdrErr> {
 
 /// `RTP_process` with `verify = 1`: the payload range `(offset, len)` inside
 /// `buf`, or `None` if the packet must be dropped.
+///
+/// ```
+/// use udpxy_core::rtp::payload;
+/// // RTP v2, payload type 33 (MPEG-TS), no CSRC, no extension, one TS packet
+/// let mut p = vec![0x80, 33, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1];
+/// p.extend([0x47u8; 188]);
+/// assert_eq!(payload(&p), Some((12, 188)));
+/// ```
 pub fn payload(buf: &[u8]) -> Option<(usize, usize)> {
     if !verify(buf) {
         return None;

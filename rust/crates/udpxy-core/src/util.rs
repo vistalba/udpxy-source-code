@@ -6,9 +6,13 @@
 
 use crate::cstr;
 
+/// Value out of range.
 pub const ERR_OVFLW: i32 = -2;
+/// Input longer than allowed.
 pub const ERR_OVERRUN: i32 = -3;
+/// Not a number.
 pub const ERR_NUMFMT: i32 = -4;
+/// Unknown size or time suffix.
 pub const ERR_BADMULT: i32 = -5;
 
 const MAX_SZLEN: usize = 64;
@@ -46,6 +50,15 @@ pub fn a2int64(s: &str) -> Result<i64, i32> {
 }
 
 /// `a2size`: [`a2int64`] cast to `ssize_t` (truncating on 32-bit targets, like C).
+///
+/// # Errors
+/// The `ERR_*` codes of [`a2int64`].
+///
+/// ```
+/// use udpxy_core::util::a2size;
+/// assert_eq!(a2size("64K"), Ok(65536));
+/// assert_eq!(a2size("1.5Mb"), Ok(1_572_864));
+/// ```
 pub fn a2size(s: &str) -> Result<isize, i32> {
     a2int64(s).map(|v| v as isize)
 }

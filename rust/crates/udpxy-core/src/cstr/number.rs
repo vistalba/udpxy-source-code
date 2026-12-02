@@ -10,8 +10,11 @@ use super::*;
 /// `EINVAL` when nothing was converted — musl behaviour).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StrtolResult {
+    /// Converted value (clamped like C on overflow).
     pub value: CLong,
+    /// Bytes consumed (0 when nothing was converted).
     pub consumed: usize,
+    /// `errno` would be set (`ERANGE`, or `EINVAL` on musl when nothing was converted).
     pub errno_set: bool,
 }
 

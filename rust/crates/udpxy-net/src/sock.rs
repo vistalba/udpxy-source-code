@@ -14,6 +14,7 @@ use udpxy_core::{cstr, mperror};
 
 /// Error codes of the original.
 pub const ERR_PARAM: i32 = 1;
+/// Error code of the original for internal failures.
 pub const ERR_INTERNAL: i32 = 3;
 
 /// A socket (owned descriptor).
@@ -81,6 +82,7 @@ pub fn setup_listener(ipaddr: &str, port: u16, backlog: i32) -> Result<Socket, i
 /// Multicast membership parameters.
 #[derive(Debug, Clone, Copy)]
 pub struct Membership {
+    /// Multicast group.
     pub group: Ipv4Addr,
     /// Interface address (`-m`), `0.0.0.0` = default.
     pub ifaddr: Ipv4Addr,

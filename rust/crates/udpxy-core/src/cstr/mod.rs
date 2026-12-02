@@ -16,6 +16,7 @@ mod number;
 pub use inet::*;
 pub use number::*;
 
+/// C `long` on this target (64 bits on 64-bit targets).
 #[cfg(target_pointer_width = "64")]
 pub type CLong = i64;
 

@@ -23,9 +23,13 @@ pub fn get_ipv4_address(s: &str) -> Option<String> {
     if2addr(s).map(|a| a.to_string())
 }
 
+/// `addr:port` without a port.
 pub const ERR_NOPORT: i32 = -1;
+/// Invalid address.
 pub const ERR_BADADDR: i32 = -2;
+/// Invalid port.
 pub const ERR_BADPORT: i32 = -3;
+/// Address too long.
 pub const ERR_OVERFLOW: i32 = -4;
 
 /// `get_addrport`: split `addr:port`.

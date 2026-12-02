@@ -6,18 +6,31 @@
 use crate::cstr;
 use crate::util::{get_flagval, get_sizeval, get_timeval};
 
+/// Smallest allowed `-c`.
 pub const MIN_CLIENT_COUNT: i32 = 1;
+/// Largest allowed `-c`.
 pub const MAX_CLIENT_COUNT: i32 = 5000;
+/// Default `-c`.
 pub const DEFAULT_CLIENT_COUNT: i32 = 3;
+/// Smallest allowed `-B` (bytes).
 pub const MIN_MCACHE_LEN: isize = 4 * 1024;
+/// Largest allowed `-B` (bytes).
 pub const MAX_MCACHE_LEN: isize = 2048 * 1024;
+/// Default `-B` (bytes).
 pub const DEFAULT_CACHE_LEN: isize = 2 * 1024;
+/// Default multicast refresh period (`-M`, 0 = off).
 pub const DEFAULT_MCAST_REFRESH: u16 = 0;
+/// Smallest multicast receive buffer requested (bytes).
 pub const MIN_SOCKBUF_LEN: usize = 64 * 1024;
+/// Default listen backlog.
 pub const LQ_BACKLOG: i64 = 16;
+/// Default receive and send timeout of a relay (seconds).
 pub const RLY_SOCK_TIMEOUT: i64 = 5;
+/// Default read/write timeout of server sockets (seconds; parsed, unused).
 pub const SRVSOCK_TIMEOUT: i64 = 1;
+/// Default time a connection may take to send its request (seconds).
 pub const SSEL_TIMEOUT: i64 = 1;
+/// Default maximum time to hold buffered data (`-H`, seconds).
 pub const DHOLD_TIMEOUT: i64 = 1;
 /// Size of `h200_ftr` in C (2048, NUL included).
 const H200_FTR_LEN: usize = 2048;
@@ -27,25 +40,41 @@ const CNT_TYPE_LEN: usize = 80;
 /// `struct udpxy_opt`.
 #[derive(Debug, Clone)]
 pub struct UdpxyOpt {
+    /// `-v`: verbose log.
     pub is_verbose: bool,
+    /// `-S`: throughput statistics per client.
     pub cl_tpstat: bool,
+    /// `-n`: nice value increment.
     pub nice_incr: i32,
+    /// `-B`: buffer size for inbound multicast data (bytes).
     pub rbuf_len: isize,
+    /// `-R`: maximum datagrams per batch (-1 = as many as fit).
     pub rbuf_msgs: i32,
+    /// `-c`: maximum number of clients.
     pub max_clients: i32,
+    /// `-M`: multicast refresh period (seconds, 0 = off).
     pub mcast_refresh: u16,
+    /// `UDPXY_RCV_TMOUT`: seconds without multicast data before a relay ends.
     pub rcv_tmout: i64,
+    /// `-H` / `UDPXY_DHOLD_TMOUT`: maximum seconds to hold buffered data.
     pub dhold_tmout: i64,
+    /// `UDPXY_SREAD_TMOUT` (parsed, unused like in the original).
     pub sr_tmout: i64,
+    /// `UDPXY_SWRITE_TMOUT` (parsed, unused like in the original).
     pub sw_tmout: i64,
+    /// `UDPXY_SSEL_TMOUT`: seconds a connection may take to send its request.
     pub ssel_tmout: i64,
+    /// `UDPXY_LQ_BACKLOG`: listen backlog.
     pub lq_backlog: i32,
+    /// `UDPXY_SSOCKBUF_NOSYNC`: do not resize the multicast receive buffer.
     pub nosync_sbuf: bool,
+    /// `UDPXY_DSOCKBUF_NOSYNC`: do not resize the client send buffer.
     pub nosync_dbuf: bool,
     /// Extra header line(s) for HTTP 200 (`UDPXY_HTTP200_FTR_LN` / `_FILE`).
     pub h200_ftr: String,
     /// Full header line, e.g. `Content-Type:application/octet-stream`.
     pub cnt_type: String,
+    /// `UDPXY_TCP_NODELAY`: `TCP_NODELAY` on client sockets.
     pub tcp_nodelay: bool,
     /// Hardening (not in C): `UDPXY_ALLOW_RESTART=0` disables `/restart/`.
     pub allow_restart: bool,
@@ -136,22 +165,39 @@ fn content_type() -> String {
 /// `struct udpxrec_opt`.
 #[derive(Debug, Clone)]
 pub struct UdpxrecOpt {
+    /// `-v`: verbose log.
     pub is_verbose: bool,
+    /// `-n`: nice value increment.
     pub nice_incr: i32,
+    /// `-b`: start time (Unix seconds, 0 = now).
     pub bg_time: i64,
+    /// `-e`: end time (Unix seconds, 0 = none).
     pub end_time: i64,
+    /// `-M`: maximum file size in bytes (0 = unlimited).
     pub max_fsize: i64,
+    /// `-B`: buffer size for inbound data (bytes).
     pub bufsize: isize,
+    /// `-R`: maximum datagrams per batch.
     pub rbuf_msgs: i32,
+    /// `-i`: multicast refresh period (seconds, 0 = off).
     pub mcast_refresh: u16,
+    /// `-m`: multicast interface address.
     pub mcast_addr: String,
+    /// `-c`: multicast group to record.
     pub rec_channel: String,
+    /// `-c`: port of the group.
     pub rec_port: i32,
+    /// `-s`: SSM source address.
     pub ssm_addr: String,
+    /// `-u`: seconds between progress messages while waiting for `-b`.
     pub waitupd_sec: i32,
+    /// `UDPXREC_SSOCKBUF_NOSYNC`: do not resize the receive buffer.
     pub nosync_sbuf: bool,
+    /// `UDPXREC_DSOCKBUF_NOSYNC` (parsed for compatibility).
     pub nosync_dbuf: bool,
+    /// `-p`: pidfile.
     pub pidfile: Option<String>,
+    /// Destination file.
     pub dstfile: Option<String>,
 }
 

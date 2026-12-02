@@ -16,14 +16,18 @@ pub const MAX_REQUEST: usize = 2048;
 /// Request method.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Method {
+    /// `GET`.
     Get,
+    /// `HEAD`: headers only.
     Head,
+    /// Any other method (answered with `405`).
     Other(String),
 }
 
 /// A parsed request line.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RequestLine {
+    /// Request method.
     pub method: Method,
     /// Path without the leading `/` (what the original handed to
     /// `parse_param`): `udp/239.1.1.1:5000/?x`.
@@ -42,6 +46,12 @@ pub enum ParseError {
 }
 
 /// End of the header block (`\r\n\r\n` or `\n\n`), if complete.
+///
+/// ```
+/// use udpxy_core::http::headers_end;
+/// assert_eq!(headers_end(b"GET / HTTP/1.1\r\nHost: x\r\n\r\n"), Some(27));
+/// assert_eq!(headers_end(b"GET / HTTP/1.1\r\n"), None);
+/// ```
 pub fn headers_end(buf: &[u8]) -> Option<usize> {
     let crlf = buf.windows(4).position(|w| w == b"\r\n\r\n").map(|p| p + 4);
     let lf = buf.windows(2).position(|w| w == b"\n\n").map(|p| p + 2);
@@ -56,6 +66,17 @@ pub fn headers_end(buf: &[u8]) -> Option<usize> {
 /// Accepts `METHOD SP target SP HTTP/1.x` with CRLF or LF, a missing version
 /// (`GET /path`, HTTP/0.9 style) and absolute-form targets
 /// (`http://host:port/path`).
+///
+/// # Errors
+/// [`ParseError`] for a malformed line or one longer than [`MAX_REQUEST`].
+///
+/// ```
+/// use udpxy_core::http::{parse_request_line, Method};
+/// let rl = parse_request_line(b"HEAD http://box:4022/udp/239.1.1.1:5000/ HTTP/1.1\r\n").unwrap();
+/// assert_eq!(rl.method, Method::Head);
+/// assert_eq!(rl.path, b"udp/239.1.1.1:5000/");
+/// assert!(parse_request_line(b"GET /status/ FOO/1\r\n").is_err());
+/// ```
 pub fn parse_request_line(buf: &[u8]) -> Result<RequestLine, ParseError> {
     let Some(eol) = buf.iter().position(|&c| c == b'\n') else {
         return Err(if buf.len() >= MAX_REQUEST {

@@ -17,6 +17,8 @@
 //! | [`log`] | `tmfprintf`, `mperror` |
 //! | [`http`] | HTTP/1.1 request line and responses (modern mode) |
 
+#![deny(missing_docs)]
+
 pub mod appinfo;
 pub mod cstr;
 pub mod ctime;

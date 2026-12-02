@@ -29,12 +29,17 @@ pub fn now_tv() -> (i64, u32) {
 /// Broken-down local time (the fields of C `struct tm` udpxy needs).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Tm {
+    /// Year (e.g. 2026).
     pub year: i64,
     /// 0..=11
     pub mon: i64,
+    /// Day of the month, 1–31.
     pub mday: i64,
+    /// Hour, 0–23.
     pub hour: i64,
+    /// Minute, 0–59.
     pub min: i64,
+    /// Second, 0–60.
     pub sec: i64,
     /// 0 = Sunday
     pub wday: i64,
@@ -219,7 +224,9 @@ pub fn syslog_stamp(t: i64) -> String {
 
 /// Errors of [`a2time`] with the original's codes.
 pub const ERR_HSEC: i32 = -2;
+/// A field of the time has the wrong length.
 pub const ERR_FIELDLEN: i32 = -3;
+/// A field of the time contains a non-digit.
 pub const ERR_NONDIGIT: i32 = -4;
 
 /// `a2time`: parse `[+|-][[dd:]hh:]mi[.ss]` relative to `from` (offset form)
