@@ -1,0 +1,14 @@
+=== 1 request "GET /status/"
+HTTP/1.1 408 Request Timeout\r
+Server: udpxy/1.0-25.2\r
+Date: [HTTPDATE]\r
+Content-Type: text/plain; charset=utf-8\r
+Content-Length: 40\r
+Cache-Control: no-store\r
+Connection: close\r
+\r
+408 Request Timeout: request incomplete
+
+=== server exit: code 0
+--- stdout
+--- stderr

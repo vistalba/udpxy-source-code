@@ -75,7 +75,7 @@ fn probe(target: SocketAddrV4) -> Result<(), String> {
             Err(e) => return Err(e.to_string()),
         }
     }
-    // legacy mode answers HTTP/1.0, modern mode HTTP/1.1
+    // HTTP/1.1 (HTTP/1.0 accepted, e.g. from the original udpxy)
     if head[..n].starts_with(b"HTTP/1.0 200") || head[..n].starts_with(b"HTTP/1.1 200") {
         Ok(())
     } else {

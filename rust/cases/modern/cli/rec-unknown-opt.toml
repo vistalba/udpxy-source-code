@@ -1,4 +1,0 @@
-note = "unknown option"
-kind = "cli"
-app = "udpxrec"
-args = ["-x"]

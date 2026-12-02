@@ -12,7 +12,7 @@ use crate::getopt::{Getopt, Opt};
 use crate::{eprint_raw, sys};
 use std::ffi::OsString;
 use udpxy_core::opt::{self, UdpxyOpt};
-use udpxy_core::{appinfo, compat, log, mperror, util};
+use udpxy_core::{appinfo, log, mperror, util};
 use udpxy_net::ifaddr;
 
 /// Immutable run configuration shared by the server and its relay children.
@@ -27,7 +27,6 @@ pub struct Config {
 pub(crate) const OPTMASK: &str = "TvSa:l:p:m:c:B:n:R:H:M:";
 
 fn usage(app: &str, cfg: &Config) {
-    let o = &cfg.opt;
     let all = appinfo::IPV4_ALL;
     eprint_raw(&format!(
         "{}\n\
@@ -57,12 +56,12 @@ Examples:\n\
         opt::MAX_CLIENT_COUNT,
         opt::DEFAULT_CACHE_LEN,
         // modern: the real defaults, not the current values (B6)
-        if compat::modern() { 1 } else { o.rbuf_msgs },
+        1,
         opt::DHOLD_TIMEOUT,
-        if compat::modern() { 0 } else { o.nice_incr },
-        if compat::modern() { 0 } else { o.mcast_refresh },
+        0,
+        0,
         appinfo::COPYRIGHT_NOTICE,
-        appinfo::contact(),
+        appinfo::PORT_NOTICE,
     ));
 }
 
@@ -113,12 +112,9 @@ pub fn main(args: &[OsString]) -> i32 {
                 },
                 Opt::Flag('p', Some(a)) => {
                     port = udpxy_core::cstr::atoi(a.as_bytes());
-                    if compat::modern() && !(1..=65535).contains(&port) {
-                        // modern: show the input, reject ports > 65535 (B2)
+                    if !(1..=65535).contains(&port) {
+                        // show the input, reject ports > 65535 (B2)
                         eprint_raw(&format!("Invalid port number: [{a}]\n"));
-                        rc = 1;
-                    } else if port <= 0 {
-                        eprint_raw(&format!("Invalid port number: [{port}]\n"));
                         rc = 1;
                     }
                 }
@@ -196,15 +192,10 @@ pub fn main(args: &[OsString]) -> i32 {
                     }
                 }
                 Opt::Flag('M', Some(a)) => {
-                    // C casts to u_short before the range check (issue B1);
-                    // modern checks the value as given.
+                    // checked as given (the original wrapped to u16 first, B1)
                     let v = udpxy_core::cstr::atoi(a.as_bytes());
                     o_.mcast_refresh = v as u16;
-                    let r = if compat::modern() {
-                        v
-                    } else {
-                        i32::from(o_.mcast_refresh)
-                    };
+                    let r = v;
                     if r != 0 && !(30..=64000).contains(&r) {
                         eprint_raw(&format!(
                             "Invalid multicast refresh period [{r}] seconds, min=[30] sec, max=[64000] sec\n"

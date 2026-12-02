@@ -1,8 +1,0 @@
-note = "request line without space after path"
-kind = "server"
-app = "udpxy"
-args = ["-T", "-a", "127.0.0.1", "-p", "{PORT}", "-m", "127.0.0.1"]
-
-[[steps]]
-op = "request"
-raw = "GET /status/"

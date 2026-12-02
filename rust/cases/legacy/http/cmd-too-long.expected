@@ -1,5 +1,0 @@
-=== 1 request "GET /aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/ HTTP/1.1\r\nHost: x\r\n\r\n"
-
-=== server exit: code 0
---- stdout
---- stderr

@@ -1,4 +1,0 @@
-note = "-R -2 rejected"
-kind = "cli"
-app = "udpxy"
-args = ["-T", "-p", "4022", "-R", "-2"]

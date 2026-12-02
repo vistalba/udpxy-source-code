@@ -1,4 +1,0 @@
-note = "getopt missing argument"
-kind = "cli"
-app = "udpxy"
-args = ["-T", "-p"]

@@ -115,10 +115,9 @@ pub fn parse_udprelay(param: &str) -> Result<Relay, i32> {
     let mut optlen: isize = (MAX_PARAM_LEN + 1) as isize;
     let mut s = cstr::c_str(param.as_bytes());
     let mut src_addr = String::new();
-    let modern = crate::compat::modern();
     if let Some(at) = s.iter().position(|&c| c == b'@') {
-        if at >= IPADDR_STR_SIZE || (modern && at == 0) {
-            // modern: an empty SSM source is an error (issue A3)
+        if at >= IPADDR_STR_SIZE || at == 0 {
+            // an empty SSM source is an error (issue A3)
             return Err(-EINVAL);
         }
         src_addr = String::from_utf8_lossy(&s[..at]).into_owned();
@@ -129,14 +128,14 @@ pub fn parse_udprelay(param: &str) -> Result<Relay, i32> {
     if n == 0 || n as isize >= optlen {
         return Err(1);
     }
-    if modern && n >= IPADDR_STR_SIZE {
-        // modern: no silent truncation of the group address (B10)
+    if n >= IPADDR_STR_SIZE {
+        // no silent truncation of the group address (B10)
         return Err(1);
     }
     let addr = &s[..n.min(IPADDR_STR_SIZE - 1)];
     let pval = cstr::atoi(s.get(n + 1..).unwrap_or(&[]));
-    // modern: port 65535 is valid (B10)
-    let max_ok = if modern { MAX_PORT } else { MAX_PORT - 1 };
+    // port 65535 is valid (B10)
+    let max_ok = MAX_PORT;
     if pval <= 0 || pval > max_ok {
         return Err(3);
     }
@@ -190,41 +189,18 @@ mod tests {
     }
 
     #[test]
-    fn udprelay_legacy() {
-        crate::compat::with_legacy(true, || {
-            let r = parse_udprelay("239.1.1.1:5000/");
-            assert_eq!(
-                r,
-                Ok(Relay {
-                    src_addr: String::new(),
-                    mcast_addr: "239.1.1.1".into(),
-                    port: 5000
-                })
-            );
-            assert_eq!(
-                parse_udprelay("1.2.3.4@239.1.1.1%5000").map(|r| r.src_addr),
-                Ok("1.2.3.4".into())
-            );
-            assert_eq!(parse_udprelay("239.1.1.1/"), Err(3));
-            assert_eq!(parse_udprelay(""), Err(1));
-            assert_eq!(parse_udprelay("239.1.1.1:0"), Err(3));
-            assert_eq!(parse_udprelay("239.1.1.1:65535"), Err(3));
-            assert_eq!(parse_udprelay("239.1.1.1:65534").map(|r| r.port), Ok(65534));
-            assert_eq!(parse_udprelay("1234567890123456@1.1.1.1:5"), Err(-EINVAL));
-            assert_eq!(
-                parse_udprelay("239.100.100.1001:5").map(|r| r.mcast_addr),
-                Ok("239.100.100.100".into())
-            );
-        });
-    }
-
-    #[test]
-    fn udprelay_modern() {
-        crate::compat::with_legacy(false, || {
-            assert_eq!(parse_udprelay("239.1.1.1:65535").map(|r| r.port), Ok(65535));
-            assert_eq!(parse_udprelay("@239.1.1.1:5000"), Err(-EINVAL));
-            assert_eq!(parse_udprelay("239.100.100.1001:5"), Err(1));
-            assert_eq!(parse_udprelay("239.1.1.1:5000/").map(|r| r.port), Ok(5000));
-        });
+    fn udprelay() {
+        assert_eq!(
+            parse_udprelay("1.2.3.4@239.1.1.1%5000").map(|r| r.src_addr),
+            Ok("1.2.3.4".into())
+        );
+        assert_eq!(parse_udprelay("239.1.1.1/"), Err(3));
+        assert_eq!(parse_udprelay(""), Err(1));
+        assert_eq!(parse_udprelay("239.1.1.1:0"), Err(3));
+        assert_eq!(parse_udprelay("1234567890123456@1.1.1.1:5"), Err(-EINVAL));
+        assert_eq!(parse_udprelay("239.1.1.1:65535").map(|r| r.port), Ok(65535));
+        assert_eq!(parse_udprelay("@239.1.1.1:5000"), Err(-EINVAL));
+        assert_eq!(parse_udprelay("239.100.100.1001:5"), Err(1));
+        assert_eq!(parse_udprelay("239.1.1.1:5000/").map(|r| r.port), Ok(5000));
     }
 }

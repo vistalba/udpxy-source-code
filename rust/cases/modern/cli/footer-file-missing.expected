@@ -1,4 +1,0 @@
-exit: code 255
---- stdout
---- stderr
-[STAMP]	txtf_read open /nonexistent/footer.txt: No such file or directory

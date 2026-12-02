@@ -1,4 +1,0 @@
-note = "-M below 30"
-kind = "cli"
-app = "udpxy"
-args = ["-T", "-p", "4022", "-M", "10"]

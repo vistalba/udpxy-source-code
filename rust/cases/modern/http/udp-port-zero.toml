@@ -1,8 +1,0 @@
-note = "port 0"
-kind = "server"
-app = "udpxy"
-args = ["-T", "-a", "127.0.0.1", "-p", "{PORT}", "-m", "127.0.0.1"]
-
-[[steps]]
-op = "request"
-raw = "GET /udp/239.1.1.1:0/ HTTP/1.1\r\nHost: x\r\n\r\n"

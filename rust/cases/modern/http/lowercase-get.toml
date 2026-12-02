@@ -1,7 +1,0 @@
-note = "'get /' is not 'GET /': closed without response"
-kind = "server"
-args = ["-T", "-a", "127.0.0.1", "-p", "{PORT}", "-m", "127.0.0.1"]
-
-[[steps]]
-op = "request"
-raw = "get /status/ HTTP/1.1\r\nHost: x\r\n\r\n"

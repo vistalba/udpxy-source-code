@@ -3,7 +3,7 @@
 //! Case specifications (`cases/<suite>/<kind>/<name>.toml`).
 //!
 //! A suite directory holds a `suite.toml` with defaults for all its cases
-//! (`env`, e.g. `UDPXY_COMPAT = "legacy"`); a case's own `env` wins.
+//! (`env`); a case's own `env` wins.
 //! `{CASES}` in env values is the suite directory.
 
 use serde::Deserialize;

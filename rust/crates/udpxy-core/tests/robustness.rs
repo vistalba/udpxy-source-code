@@ -49,8 +49,7 @@ proptest! {
     }
 
     #[test]
-    fn rtp_never_panics(data in prop::collection::vec(any::<u8>(), 0..64), legacy in any::<bool>()) {
-        udpxy_core::compat::set_thread_mode(Some(legacy));
+    fn rtp_never_panics(data in prop::collection::vec(any::<u8>(), 0..64)) {
         let _ = rtp::verify(&data);
         let _ = rtp::hdrlen(&data);
         if let Some((o, l)) = rtp::payload(&data) {

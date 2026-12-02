@@ -1,4 +1,0 @@
-note = "-B below min"
-kind = "cli"
-app = "udpxrec"
-args = ["-T", "-c", "239.10.9.1:6901", "-B", "1", "-M", "1000", "out.ts"]

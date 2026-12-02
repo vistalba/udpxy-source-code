@@ -13,7 +13,7 @@ use crate::{rtp, tmlog};
 /// `ETHERNET_MTU`: max bytes read per datagram while the format is (or may be) RTP.
 pub const ETHERNET_MTU: usize = 1500;
 
-/// Largest possible UDP payload (+1): the per-datagram read size in modern mode.
+/// Largest possible UDP payload (+1): the per-datagram read size.
 pub const MAX_DATAGRAM: usize = 65536;
 
 /// `upxfmt_t`.
@@ -77,11 +77,9 @@ pub struct DStream {
     scattered: bool,
     drop_packet: bool,
     mtu: usize,
-    /// modern: `/rtp/` probes the first datagram and falls back to plain TS.
+    /// `/rtp/` probes the first datagram and falls back to plain TS (B13).
     prefer_rtp: bool,
-    /// modern: drops and empty datagrams are skipped instead of ending the relay.
-    modern: bool,
-    /// modern: a batch was cut short by a read error; it is delivered and the
+    /// A batch was cut short by a read error; it is delivered and the
     /// relay ends afterwards (issue B14).
     ended: bool,
     /// Payload ranges `(offset, len)` inside the data buffer (scattered output).
@@ -91,20 +89,14 @@ pub struct DStream {
 impl DStream {
     /// `init_dstream_ctx`.
     pub fn new(mode: Mode, nmsgs: usize) -> Self {
-        let modern = crate::compat::modern();
-        let (stype, check_fmt, scattered) = match (mode, modern) {
-            (Mode::Udp, _) | (Mode::Rtp, true) => (StreamType::Unknown, true, false),
-            (Mode::Rtp, false) => (StreamType::RtpTs, false, true),
-        };
         DStream {
-            stype,
-            check_fmt,
-            scattered,
+            stype: StreamType::Unknown,
+            check_fmt: true,
+            scattered: false,
             drop_packet: false,
-            // modern: datagrams are read completely (B15)
-            mtu: if modern { MAX_DATAGRAM } else { ETHERNET_MTU },
-            prefer_rtp: modern && mode == Mode::Rtp,
-            modern,
+            // datagrams are read completely (B15)
+            mtu: MAX_DATAGRAM,
+            prefer_rtp: mode == Mode::Rtp,
             ended: false,
             pkts: Vec::with_capacity(nmsgs.max(1)),
         }
@@ -151,14 +143,9 @@ impl DStream {
     }
 
     /// True (once) when the last batch ended because of a read error after
-    /// data had been buffered (modern mode): deliver it, then end the relay.
+    /// data had been buffered: deliver it, then end the relay.
     pub fn take_ended(&mut self) -> bool {
         std::mem::take(&mut self.ended)
-    }
-
-    /// Modern mode: drops and empty datagrams are skipped.
-    pub fn skips_bad_datagrams(&self) -> bool {
-        self.modern
     }
 
     /// True (once) when the last processed datagram had to be dropped
@@ -251,11 +238,8 @@ pub fn read_data<S: PacketSource>(
             break;
         }
         if ds.drop_packet {
+            // invalid datagram: skipped, the stream continues
             ds.drop_packet = false;
-            if ds.modern {
-                continue;
-            }
-            m += 1;
             continue;
         }
         n += nrcv;
@@ -273,14 +257,14 @@ pub fn read_data<S: PacketSource>(
     if nrcv > 0 && n == 0 {
         return None;
     }
-    if nrcv <= 0 && n > 0 && ds.modern {
+    if nrcv <= 0 && n > 0 {
         ds.ended = true;
         return Some(n as usize);
     }
     if nrcv > 0 { Some(n as usize) } else { None }
 }
 
-/// `read_packet` result: an empty datagram skipped in modern mode.
+/// `read_packet` result: an empty datagram (skipped).
 const SKIP: isize = -2;
 
 fn read_packet<S: PacketSource>(
@@ -302,12 +286,8 @@ fn read_packet<S: PacketSource>(
     }
     let n = match src.read(&mut data[off..off + chunk]) {
         ReadOutcome::Data(n) => n,
-        // An empty datagram: modern mode skips it, C ends the relay.
-        ReadOutcome::Eof if ds.modern => return SKIP,
-        ReadOutcome::Eof => {
-            tmlog!("read_data - EOF\n");
-            return 0;
-        }
+        // An empty datagram is skipped (the original ended the relay).
+        ReadOutcome::Eof => return SKIP,
         ReadOutcome::TimedOut => {
             tmlog!("read_buf: socket time-out on read");
             tmlog!("Receive on socket/file [{}] timed out\n", src.fd());
@@ -403,38 +383,22 @@ mod tests {
     }
 
     #[test]
-    fn rtp_mode_drops_non_rtp_legacy() {
-        crate::compat::with_legacy(true, || {
-            let mut ds = DStream::new(Mode::Rtp, 1);
-            let mut src = Fake(VecDeque::from(vec![ts()]));
-            let mut buf = vec![0u8; 2048];
-            let opt = ReadOpt {
-                max_frgs: 1,
-                buf_tmout: 1,
-            };
-            assert_eq!(read_data(&mut ds, &mut src, &mut buf, &opt), None);
-        });
-    }
-
-    #[test]
     fn rtp_mode_falls_back_to_ts() {
-        crate::compat::with_legacy(false, || {
-            let mut ds = DStream::new(Mode::Rtp, 1);
-            let mut src = Fake(VecDeque::from(vec![ts()]));
-            let mut buf = vec![0u8; 2048];
-            let opt = ReadOpt {
-                max_frgs: 1,
-                buf_tmout: 1,
-            };
-            assert_eq!(read_data(&mut ds, &mut src, &mut buf, &opt), Some(1316));
-            assert_eq!(ds.stream_type(), StreamType::Ts);
-            let mut ds = DStream::new(Mode::Rtp, 1);
-            let mut src = Fake(VecDeque::from(vec![rtp(33), ts(), rtp(33)]));
-            assert_eq!(read_data(&mut ds, &mut src, &mut buf, &opt), Some(1328));
-            ds.reset_registry();
-            // the invalid datagram is skipped, the relay continues
-            assert_eq!(read_data(&mut ds, &mut src, &mut buf, &opt), Some(1328));
-        });
+        let mut ds = DStream::new(Mode::Rtp, 1);
+        let mut src = Fake(VecDeque::from(vec![ts()]));
+        let mut buf = vec![0u8; 2048];
+        let opt = ReadOpt {
+            max_frgs: 1,
+            buf_tmout: 1,
+        };
+        assert_eq!(read_data(&mut ds, &mut src, &mut buf, &opt), Some(1316));
+        assert_eq!(ds.stream_type(), StreamType::Ts);
+        let mut ds = DStream::new(Mode::Rtp, 1);
+        let mut src = Fake(VecDeque::from(vec![rtp(33), ts(), rtp(33)]));
+        assert_eq!(read_data(&mut ds, &mut src, &mut buf, &opt), Some(1328));
+        ds.reset_registry();
+        // the invalid datagram is skipped, the relay continues
+        assert_eq!(read_data(&mut ds, &mut src, &mut buf, &opt), Some(1328));
     }
 
     #[test]

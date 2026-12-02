@@ -1,4 +1,0 @@
-note = "-B above max"
-kind = "cli"
-app = "udpxy"
-args = ["-T", "-p", "4022", "-B", "3Mb"]

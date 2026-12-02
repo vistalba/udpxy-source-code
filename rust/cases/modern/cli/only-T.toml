@@ -1,4 +1,0 @@
-note = "no port -> usage"
-kind = "cli"
-app = "udpxy"
-args = ["-T"]

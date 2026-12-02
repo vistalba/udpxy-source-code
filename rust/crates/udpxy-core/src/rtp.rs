@@ -1,11 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2008-2018 Pavel V. Cherenkov (udpxy, original C version)
 // Copyright (C) 2026 vistalba (Rust port)
-//! RTP (RFC 3550) helpers from `rtp.c`.
-//!
-//! The C code reads header bytes through `char`, which is signed on x86 and
-//! unsigned on ARM; [`cbyte`] reproduces that so lengths derived from header
-//! bytes ≥ 0x80 behave like the C build on the same target.
+//! RTP (RFC 3550) helpers from `rtp.c`. Header fields are read as unsigned
+//! bytes on every platform (the original read them through signed `char`).
 
 use crate::tmlog;
 
@@ -13,18 +10,9 @@ pub const MPEG_TS_SIG: u8 = 0x47;
 pub const RTP_MIN_SIZE: usize = 4;
 pub const RTP_HDR_SIZE: usize = 12;
 const RTP_VER2: u8 = 2;
-const XTLEN_OFFSET: usize = 14;
-const XTSIZE: i64 = 4;
-pub const RTP_XTHDRLEN: usize = XTLEN_OFFSET + 4;
-const CSRC_SIZE: i64 = 4;
 pub const P_MPGA: u8 = 0x0E;
 pub const P_MPGV: u8 = 0x20;
 pub const P_MPGTS: u8 = 0x21;
-
-/// Value of a byte read through C `char` on this target.
-pub fn cbyte(b: u8) -> i64 {
-    crate::cstr::widen(core::ffi::c_char::from_ne_bytes([b]))
-}
 
 /// `RTP_verify`: true if `buf` starts with an RTP v2 header carrying MPEG audio,
 /// video or TS.
@@ -65,36 +53,10 @@ pub fn hdrlen(buf: &[u8]) -> Result<usize, HdrErr> {
     if buf.len() < RTP_HDR_SIZE {
         return Err(HdrErr::NeedMore);
     }
-    if crate::compat::modern() {
-        return hdrlen_rfc3550(buf);
-    }
-    let pt = buf[1] & 0x7F;
-    let csrc = i64::from(buf[0] & 0x0F);
-    let ext = buf[0] & 0x10 != 0;
-    let mut front: i64 = match pt {
-        P_MPGA | P_MPGV => 4,
-        P_MPGTS => 0,
-        _ => {
-            tmlog!("RTP_process: Unsupported payload type [{pt}]\n");
-            return Err(HdrErr::Unsupported);
-        }
-    };
-    let mut ext_len: i64 = 0;
-    if ext {
-        if buf.len() < RTP_XTHDRLEN {
-            return Err(HdrErr::NeedMore);
-        }
-        let words = (cbyte(buf[XTLEN_OFFSET]) << 8) + cbyte(buf[XTLEN_OFFSET + 1]);
-        ext_len = XTSIZE.wrapping_add(4i64.wrapping_mul(words));
-    }
-    front = front
-        .wrapping_add(RTP_HDR_SIZE as i64)
-        .wrapping_add(CSRC_SIZE * csrc)
-        .wrapping_add(ext_len);
-    Ok(front as usize)
+    hdrlen_rfc3550(buf)
 }
 
-/// Header length per RFC 3550 (modern mode): the extension header follows the
+/// Header length per RFC 3550: the extension header follows the
 /// CSRC list, all fields are unsigned (fixes issue A8).
 fn hdrlen_rfc3550(buf: &[u8]) -> Result<usize, HdrErr> {
     let pt = buf[1] & 0x7F;
@@ -125,11 +87,8 @@ pub fn payload(buf: &[u8]) -> Option<(usize, usize)> {
     let front = hdrlen(buf).ok()?;
     let back: usize = if buf[0] & 0x20 == 0 {
         0
-    } else if crate::compat::modern() {
-        usize::from(buf[buf.len() - 1])
     } else {
-        // pad_len is read through `char` and assigned to size_t
-        cbyte(buf[buf.len() - 1]) as usize
+        usize::from(buf[buf.len() - 1])
     };
     let len = buf.len();
     let skip = front.wrapping_add(back);
@@ -180,36 +139,18 @@ mod tests {
     }
 
     #[test]
-    fn csrc_and_extension_legacy() {
-        crate::compat::with_legacy(true, || {
-            let mut p = hdr(P_MPGTS, 2, true);
-            p.extend([0xBE, 0xDE, 0x00, 0x01, 1, 2, 3, 4]);
-            p.extend([0x47u8; 188]);
-            // C reads the extension length at the fixed offset 14, i.e. inside the
-            // CSRC list when CC > 0 (issue A8): CSRC bytes 0,0 → 0 words.
-            assert_eq!(hdrlen(&p), Ok(12 + 8 + 4));
-            p[14] = 0;
-            p[15] = 1;
-            assert_eq!(hdrlen(&p), Ok(12 + 8 + 8));
-            assert_eq!(payload(&p), Some((28, 188)));
-        });
-    }
-
-    #[test]
     fn csrc_and_extension_rfc3550() {
-        crate::compat::with_legacy(false, || {
-            let mut p = hdr(P_MPGTS, 2, true);
-            p.extend([0xBE, 0xDE, 0x00, 0x01, 1, 2, 3, 4]);
-            p.extend([0x47u8; 188]);
-            assert_eq!(hdrlen(&p), Ok(12 + 8 + 8));
-            assert_eq!(payload(&p), Some((28, 188)));
-            // 0x80 words: unsigned in modern mode on every platform
-            let mut q = hdr(P_MPGTS, 0, true);
-            q.extend([0xBE, 0xDE, 0x00, 0x80]);
-            q.extend(vec![0u8; 512]);
-            q.extend([0x47u8; 188]);
-            assert_eq!(hdrlen(&q), Ok(12 + 4 + 512));
-        });
+        let mut p = hdr(P_MPGTS, 2, true);
+        p.extend([0xBE, 0xDE, 0x00, 0x01, 1, 2, 3, 4]);
+        p.extend([0x47u8; 188]);
+        assert_eq!(hdrlen(&p), Ok(12 + 8 + 8));
+        assert_eq!(payload(&p), Some((28, 188)));
+        // 0x80 words: unsigned on every platform
+        let mut q = hdr(P_MPGTS, 0, true);
+        q.extend([0xBE, 0xDE, 0x00, 0x80]);
+        q.extend(vec![0u8; 512]);
+        q.extend([0x47u8; 188]);
+        assert_eq!(hdrlen(&q), Ok(12 + 4 + 512));
     }
 
     #[test]

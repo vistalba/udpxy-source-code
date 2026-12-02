@@ -1,4 +1,0 @@
-exit: code 1
---- stdout
---- stderr
-Invalid file size: [xyz]

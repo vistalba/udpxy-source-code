@@ -1,5 +1,0 @@
-exit: code 1
---- stdout
---- stderr
-Start-recording time defaults to now [[DATE]]
-Invalid time: [abc]

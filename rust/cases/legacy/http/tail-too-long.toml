@@ -1,8 +1,0 @@
-note = "tail > 255 chars on status"
-kind = "server"
-app = "udpxy"
-args = ["-T", "-a", "127.0.0.1", "-p", "{PORT}", "-m", "127.0.0.1"]
-
-[[steps]]
-op = "request"
-raw = "GET /status/?tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt HTTP/1.1\r\nHost: x\r\n\r\n"

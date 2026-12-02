@@ -7,14 +7,19 @@ Rust port (refactored and extended) by **vistalba**, based on udpxy 1.0-25.2 by
 Pavel V. Cherenkov. Licensed under the GPL, version 3 or later (see [License](#license)).
 
 * Same command line, `UDPXY_*` variables and endpoints (`/udp/`, `/rtp/`, `/status/`,
-  `/restart/`). Default is clean HTTP/1.1 with the bugs of the original fixed;
-  `UDPXY_COMPAT=legacy` reproduces the original byte for byte.
+  `/restart/`). Clean HTTP/1.1, the bugs of the original fixed.
 * A channel watched by several clients is received and processed **once** (fan-out);
   a slow client never delays the others.
 * No C code, no C library calls; runtime image `FROM scratch`, about 3 MB (binary, time zone data, license texts).
-* Tested against 115 cases recorded from the C original (legacy mode), 155 cases of
-  the default behaviour and real players (Plex/Jellyfin ffmpeg patterns, VLC, iOS,
-  browser).
+* Tested against 155 recorded cases and real players (Plex/Jellyfin ffmpeg patterns,
+  VLC, iOS, browser).
+
+| Image | Branch | Content |
+|---|---|---|
+| `ghcr.io/vistalba/udpxy-rust:latest` | `master` | this version |
+| `ghcr.io/vistalba/udpxy-rust:legacy` | `legacy-rust` | frozen 1:1 port: behaves exactly like the C original, including its bugs (Alpine, root, one process per client) |
+
+The original C sources are in the branch `legacy`.
 
 Developer and agent documentation: [`AGENTS.md`](AGENTS.md).
 
@@ -49,9 +54,8 @@ Switching over: pull the new image, `docker stop udpxy && docker rename udpxy ud
 start the new container with the same `UDPXY_OPTS` and network, check `/status/` and a
 channel. Rollback: remove the new container, rename the old one back, start it.
 
-Only the `latest` tag is supported. The behaviour is chosen with the environment
-variables below (e.g. `UDPXY_COMPAT=legacy` for the exact original, `UDPXY_FANOUT=0`
-for one process per client).
+Behaviour details are set with the environment variables below (e.g. `UDPXY_FANOUT=0`
+for one process per client). For the exact original behaviour use the `:legacy` image.
 
 ## Configuration
 
@@ -60,7 +64,6 @@ Command line as in the original (`udpxy -h`, `udpxrec -h`). Environment variable
 | Variable | Default | Meaning |
 |---|---|---|
 | `UDPXY_OPTS` | — | Command-line options when udpxy is started without arguments (Docker) |
-| `UDPXY_COMPAT` | modern | `legacy` = exact behaviour of the C original |
 | `UDPXY_FANOUT` | `1` | `0` = one relay process per client instead of one per channel |
 | `UDPXY_ALLOW_RESTART` | `1` | `0` disables `/restart/` (anyone who can reach udpxy may otherwise stop all streams) |
 | `UDPXY_CONTENT_TYPE` | `application/octet-stream` | Content type of streams (e.g. `video/mp2t`) |
@@ -75,7 +78,7 @@ Command line as in the original (`udpxy -h`, `udpxrec -h`). Environment variable
 | `UDPXY_SSOCKBUF_NOSYNC` / `UDPXY_DSOCKBUF_NOSYNC` | `0` | Do not resize the multicast / client socket buffer |
 | `UDPXY_ALLOW_PAUSES` / `UDPXY_PAUSE_MSEC` | `0` / `1000` | Tolerate clients that pause reading |
 
-Flag variables accept `1/0`, `yes/no`, `on/off`, `true/false` (legacy mode: numbers only).
+Flag variables accept `1/0`, `yes/no`, `on/off`, `true/false`.
 Authentication is not part of udpxy: put a reverse proxy (e.g. Basic Auth) in front if needed.
 
 ## Status page
@@ -85,9 +88,8 @@ throughput with `-S`, URL tail) and a restart button. It is responsive (phone an
 desktop), follows the system's light/dark setting and reloads every 5 s. It uses no
 JavaScript and is sent with a strict Content-Security-Policy, `X-Frame-Options: DENY`,
 `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`.
-`UDPXY_COMPAT=legacy` serves the original page.
 
-## Differences to the original (modern mode)
+## Differences to the original
 
 **HTTP** — every response is HTTP/1.1 with `Date`, `Connection: close` and a correct
 `Server: udpxy/1.0-25.2`; status page with `Content-Length`. `HEAD` is answered

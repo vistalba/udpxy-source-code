@@ -67,28 +67,12 @@ pub fn sizeval_from(val: Option<&str>, deflt: i64) -> i64 {
 /// `true/yes/on` → 1, `false/no/off` → 0 (case-insensitive).
 pub fn flagval_from(val: Option<&str>, deflt: i64) -> i64 {
     let Some(v) = val else { return deflt };
-    if crate::compat::modern() {
-        // modern: the same result on glibc and musl (issue C6)
-        let t = v.trim();
-        if let Ok(n) = t.parse::<i64>() {
-            return n;
-        }
-        return match t.to_ascii_lowercase().as_str() {
-            "true" | "yes" | "on" => 1,
-            "false" | "no" | "off" => 0,
-            _ => deflt,
-        };
+    // the same result on glibc and musl (issue C6)
+    let t = v.trim();
+    if let Ok(n) = t.parse::<i64>() {
+        return n;
     }
-    let r = cstr::strtol(v.as_bytes());
-    if r.errno_set {
-        return deflt;
-    }
-    if r.consumed == v.len() {
-        // includes the empty string → 0
-        return cstr::widen(r.value);
-    }
-    let l = v.to_ascii_lowercase();
-    match l.as_str() {
+    match t.to_ascii_lowercase().as_str() {
         "true" | "yes" | "on" => 1,
         "false" | "no" | "off" => 0,
         _ => deflt,
@@ -136,29 +120,14 @@ mod tests {
     }
 
     #[test]
-    fn flags_legacy() {
-        crate::compat::with_legacy(true, || {
-            assert_eq!(flagval_from(None, 7), 7);
-            assert_eq!(flagval_from(Some("1"), 0), 1);
-            // musl strtol sets EINVAL for words, so the original (Alpine)
-            // returns the default (issue C6).
-            assert_eq!(flagval_from(Some("YES"), 0), 0);
-            assert_eq!(flagval_from(Some("off"), 1), 1);
-            assert_eq!(flagval_from(Some("maybe"), 5), 5);
-            assert_eq!(flagval_from(Some(""), 5), 5);
-            assert_eq!(timeval_from(Some("3"), 5), 3);
-            assert_eq!(timeval_from(Some("3s"), 5), 5);
-        });
-    }
-
-    #[test]
-    fn flags_modern() {
-        crate::compat::with_legacy(false, || {
-            assert_eq!(flagval_from(Some("YES"), 0), 1);
-            assert_eq!(flagval_from(Some(" off "), 1), 0);
-            assert_eq!(flagval_from(Some("2"), 0), 2);
-            assert_eq!(flagval_from(Some(""), 5), 5);
-            assert_eq!(flagval_from(Some("maybe"), 5), 5);
-        });
+    fn flags() {
+        assert_eq!(flagval_from(None, 7), 7);
+        assert_eq!(flagval_from(Some("YES"), 0), 1);
+        assert_eq!(flagval_from(Some(" off "), 1), 0);
+        assert_eq!(flagval_from(Some("2"), 0), 2);
+        assert_eq!(flagval_from(Some(""), 5), 5);
+        assert_eq!(flagval_from(Some("maybe"), 5), 5);
+        assert_eq!(timeval_from(Some("3"), 5), 3);
+        assert_eq!(timeval_from(Some("3s"), 5), 5);
     }
 }

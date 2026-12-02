@@ -54,11 +54,8 @@ pub fn get_addrport(s: &str) -> Result<(String, i32), i32> {
         return Err(ERR_BADADDR);
     }
     i += 1;
-    // C checks `i >= len` (16) here: a 15-character address can never carry a
-    // port (issue B24).
-    let legacy_limit = udpxy_core::compat::legacy() && i >= IPADDR_STR_SIZE;
-    if legacy_limit || i >= b.len() {
-        // modern: 15-character addresses work (B24)
+    // 15-character addresses carry a port, too (the original rejected them, B24)
+    if i >= b.len() {
         return Err(ERR_NOPORT);
     }
     let port = cstr::atoi(&b[i..]);
@@ -91,14 +88,9 @@ mod tests {
         assert_eq!(get_addrport("239.1.1.1:0"), Err(ERR_BADPORT));
         assert_eq!(get_addrport("239.1.1.1:65536"), Err(ERR_BADPORT));
         assert_eq!(get_addrport("1234567890123456:1"), Err(ERR_OVERFLOW));
-        udpxy_core::compat::with_legacy(true, || {
-            assert_eq!(get_addrport("239.100.100.100:5000"), Err(ERR_NOPORT));
-        });
-        udpxy_core::compat::with_legacy(false, || {
-            assert_eq!(
-                get_addrport("239.100.100.100:5000"),
-                Ok(("239.100.100.100".into(), 5000))
-            );
-        });
+        assert_eq!(
+            get_addrport("239.100.100.100:5000"),
+            Ok(("239.100.100.100".into(), 5000))
+        );
     }
 }

@@ -1,5 +1,0 @@
-=== 2 send 10x ts -> 239.10.6.4:6604
-=== exit: code 0
-file: len=5264 sha256=837589a276c0988e9daf8143d419a0681035c0080cacc330c684f451cbd20fc0
---- stdout
---- stderr

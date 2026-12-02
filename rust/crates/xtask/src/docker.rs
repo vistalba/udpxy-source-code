@@ -3,9 +3,7 @@
 //! `cargo xtask docker-check [IMAGE]`: the drop-in proof for the image.
 //!
 //! 1. build the image, take the binary out of it;
-//! 2. replay every case suite against that binary (`cases/legacy`: recorded
-//!    from the C original built like the old Alpine image; `cases/modern`:
-//!    the default behaviour);
+//! 2. replay every recorded case (`cases/`) against that binary;
 //! 3. the same for the arm64 and arm/v7 builds under QEMU (`ARCHES`);
 //! 4. container smoke tests: non-root, read-only, no capabilities, status
 //!    page, healthcheck, a relayed stream, port < 1024, fast `docker stop`.
@@ -87,7 +85,7 @@ fn parity(root: &Path, bin: &Path, args: &[&str]) -> Result<(), String> {
     Ok(())
 }
 
-/// Every case suite (`cases/legacy`, `cases/modern`) against `bin`.
+/// Every recorded case (`cases/`) against `bin`.
 fn replay_all(root: &Path, bin: &Path) -> Result<(), String> {
     parity(root, bin, &[])
 }

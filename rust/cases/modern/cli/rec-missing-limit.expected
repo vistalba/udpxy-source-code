@@ -1,4 +1,0 @@
-exit: code 1
---- stdout
---- stderr
-Must specify either max file [-M] size or end time [-e]

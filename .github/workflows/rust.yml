@@ -75,8 +75,7 @@ jobs:
           cargo test --target ${{ matrix.target }} -p udpxy-core
 
   parity:
-    # Replays every case: cases/legacy (recorded from the C original built
-    # like the old Alpine image) and cases/modern (default behaviour).
+    # Replays every recorded case (cases/).
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -87,7 +86,7 @@ jobs:
       - name: Enable multicast on loopback
         run: sudo ip link set lo multicast on
       - run: cargo build --release
-      - name: All case suites (cases/legacy, cases/modern), in parallel
+      - name: All recorded cases, in parallel
         run: ./target/release/parity replay --bin target/release/udpxy
       - name: Benchmark
         run: ./target/release/parity bench --bin target/release/udpxy --clients 10 --seconds 5 --rate 5000

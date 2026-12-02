@@ -1,4 +1,0 @@
-note = "no -c"
-kind = "cli"
-app = "udpxrec"
-args = ["-T", "-M", "1000", "out.ts"]

@@ -19,7 +19,7 @@
 
 use super::Config;
 use super::ctx::TpsData;
-use super::relay::{self, BATCH_EXTRA_MODERN, Drainer, Params};
+use super::relay::{self, BATCH_EXTRA, Drainer, Params};
 use super::server::{send_error, send_stream_ok};
 use crate::sys::{self, EINTR};
 use rustix::event::{PollFd, PollFlags, Timespec};
@@ -42,11 +42,11 @@ use udpxy_net::sock::{self, Membership, Socket};
 /// kernel's socket send buffer): about 3 s of a 20 Mbit/s HD channel.
 pub const MAX_PENDING: usize = 8 * 1024 * 1024;
 
-/// Fan-out is the default in modern mode; `UDPXY_FANOUT=0` (or legacy mode)
-/// starts one relay per client like the original.
+/// Fan-out is the default; `UDPXY_FANOUT=0` starts one relay per client like
+/// the original.
 pub fn enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    udpxy_core::compat::modern() && *ON.get_or_init(|| get_flagval("UDPXY_FANOUT", 1) != 0)
+    *ON.get_or_init(|| get_flagval("UDPXY_FANOUT", 1) != 0)
 }
 
 // ---- control socket ------------------------------------------------------
@@ -435,14 +435,7 @@ pub fn run(cfg: &Config, p: &Params, ctl: OwnedFd, stats: Option<OwnedFd>) -> i3
             failed.push(c);
         }
         for (_, fd) in &failed {
-            send_error(
-                cfg,
-                fd,
-                500,
-                "cannot receive the multicast group",
-                (500, "Service error"),
-                false,
-            );
+            send_error(fd, 500, "cannot receive the multicast group", false);
         }
         return 3;
     };
@@ -477,7 +470,7 @@ pub fn run(cfg: &Config, p: &Params, ctl: OwnedFd, stats: Option<OwnedFd>) -> i3
         .unwrap_or(0)
         .max(dstream::MAX_DATAGRAM);
     let batching = o.rbuf_msgs == 1;
-    let mut data = vec![0u8; data_len + if batching { BATCH_EXTRA_MODERN } else { 0 }];
+    let mut data = vec![0u8; data_len + if batching { BATCH_EXTRA } else { 0 }];
     let ropt = ReadOpt {
         max_frgs: o.rbuf_msgs,
         buf_tmout: o.dhold_tmout,
@@ -499,14 +492,11 @@ pub fn run(cfg: &Config, p: &Params, ctl: OwnedFd, stats: Option<OwnedFd>) -> i3
         let Some(nrcv) = dstream::read_data(&mut ds, &mut fan, &mut data[..data_len], &ropt) else {
             break;
         };
-        let mut end = false;
         if nrcv > 0 {
             let mut datagrams = 1u32;
             let single = [(0usize, nrcv)];
             let segs: &[(usize, usize)] = if batching {
-                let r = drainer.drain(&mut ds, msock.as_fd(), &mut data, nrcv, data_len);
-                end = r.end;
-                datagrams += r.extra;
+                datagrams += drainer.drain(&mut ds, msock.as_fd(), &mut data, nrcv, data_len);
                 drainer.segments(&ds)
             } else if ds.is_scattered() {
                 ds.segments()
@@ -519,7 +509,7 @@ pub fn run(cfg: &Config, p: &Params, ctl: OwnedFd, stats: Option<OwnedFd>) -> i3
         if ds.is_scattered() {
             ds.reset_registry();
         }
-        if end || ds.take_ended() {
+        if ds.take_ended() {
             break;
         }
     }

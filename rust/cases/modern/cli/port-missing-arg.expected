@@ -1,5 +1,0 @@
-exit: code 1
---- stdout
---- stderr
-udpxy: option requires an argument: p
-Unrecognized option: [-p]

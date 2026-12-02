@@ -1,5 +1,0 @@
-=== 1 request "POST /status/ HTTP/1.1\r\n\r\n"
-
-=== server exit: code 0
---- stdout
---- stderr

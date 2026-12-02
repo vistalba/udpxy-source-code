@@ -24,7 +24,7 @@ pub struct Ctx<'a> {
     pub workdir: &'a Path,
     /// Absolute path of the cases directory (`{CASES}` in env values).
     pub cases: &'a Path,
-    /// Extra environment for every case (`--env KEY=VAL`), e.g. `UDPXY_COMPAT=legacy`.
+    /// Extra environment for every case (`--env KEY=VAL`), e.g. `UDPXY_FANOUT=0`.
     pub extra_env: &'a [(String, String)],
 }
 

@@ -1,4 +1,0 @@
-note = "-M above 64000"
-kind = "cli"
-app = "udpxy"
-args = ["-T", "-p", "4022", "-M", "64001"]

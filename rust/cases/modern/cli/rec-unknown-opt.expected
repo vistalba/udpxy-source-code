@@ -1,5 +1,0 @@
-exit: code 1
---- stdout
---- stderr
-udpxrec: unrecognized option: x
-Unrecognized option: [-x]

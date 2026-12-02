@@ -1,4 +1,0 @@
-exit: code 1
---- stdout
---- stderr
-Invalid buffer size: [xyz]

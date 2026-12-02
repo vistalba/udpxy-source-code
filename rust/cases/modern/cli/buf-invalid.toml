@@ -1,4 +1,0 @@
-note = "-B unparsable -> exit()"
-kind = "cli"
-app = "udpxy"
-args = ["-T", "-p", "4022", "-B", "xyz"]

@@ -256,16 +256,9 @@ fn run_child(cfg: &Config, p: &Params, client: OwnedFd, stats: Option<OwnedFd>) 
         sock::close_mcast_listener(ms, &m);
     }
     if rc != 0 {
-        // modern: a 500 after the 200 head would corrupt the stream
-        if udpxy_core::compat::legacy() || !sent_ok {
-            send_error(
-                cfg,
-                &client,
-                500,
-                "cannot receive the multicast group",
-                (500, "Service error"),
-                false,
-            );
+        // a 500 after the 200 head would corrupt the stream
+        if !sent_ok {
+            send_error(&client, 500, "cannot receive the multicast group", false);
         }
     }
     rc
@@ -384,18 +377,9 @@ fn relay_traffic(
     // The C buffer is `data[..data_len]`; the extra space holds datagrams that
     // are already queued when the default -R 1 batch is read (see drain()).
     let batching = o.rbuf_msgs == 1;
-    // modern: room for a complete datagram of any size (issue B15)
-    let modern = udpxy_core::compat::modern();
-    let data_len = if modern {
-        data_len.max(dstream::MAX_DATAGRAM)
-    } else {
-        data_len
-    };
-    let extra = match (batching, modern) {
-        (false, _) => 0,
-        (true, false) => BATCH_EXTRA,
-        (true, true) => BATCH_EXTRA_MODERN,
-    };
+    // room for a complete datagram of any size (issue B15)
+    let data_len = data_len.max(dstream::MAX_DATAGRAM);
+    let extra = if batching { BATCH_EXTRA } else { 0 };
     let mut data = vec![0u8; data_len + extra];
     let mut tps = o.cl_tpstat.then(|| TpsData::new(p.client));
 
@@ -427,13 +411,10 @@ fn relay_traffic(
         let Some(nrcv) = dstream::read_data(&mut ds, &mut src, &mut data[..data_len], &ropt) else {
             break;
         };
-        let mut end = false;
         let mut datagrams = 1u32;
         if nrcv > 0 {
             if batching {
-                let r = drainer.drain(&mut ds, msock.as_fd(), &mut data, nrcv, data_len);
-                end = r.end;
-                datagrams += r.extra;
+                datagrams += drainer.drain(&mut ds, msock.as_fd(), &mut data, nrcv, data_len);
                 nsent = stream::write_segments(dsock, &data, drainer.segments(&ds), !allow_pauses);
             } else {
                 nsent = stream::write_data(&ds, &data, nrcv, dsock, o.is_verbose);
@@ -454,7 +435,7 @@ fn relay_traffic(
         if let (Some(t), Some(w)) = (tps.as_mut(), stats) {
             t.update(w, nsent, datagrams);
         }
-        if end || ds.take_ended() {
+        if ds.take_ended() {
             // The original would have ended the relay at that datagram (or
             // the receive timed out after buffered data was delivered).
             break;
@@ -470,22 +451,13 @@ fn relay_traffic(
 /// Default minimum receive buffer of the multicast socket (C: 64 KiB).
 const DEFAULT_RCVBUF: usize = 1024 * 1024;
 
-/// Extra buffer space for opportunistic batching.
-pub(super) const BATCH_EXTRA: usize = 64 * 1024;
-/// Modern mode: 16 slots of the maximum datagram size (virtual memory; only
-/// the bytes actually received become resident).
-pub(super) const BATCH_EXTRA_MODERN: usize = 16 * dstream::MAX_DATAGRAM;
+/// Extra buffer space for opportunistic batching: 16 slots of the maximum
+/// datagram size (virtual memory; only the bytes actually received become
+/// resident).
+pub(super) const BATCH_EXTRA: usize = 16 * dstream::MAX_DATAGRAM;
 
 /// Max datagrams taken per drain.
 const BATCH_MAX: usize = 64;
-
-/// Result of [`Drainer::drain`].
-pub(super) struct Drained {
-    pub extra: u32,
-    /// The original would have ended the relay at a drained datagram (empty
-    /// datagram or invalid RTP in scattered mode).
-    pub end: bool,
-}
 
 /// Opportunistic batching for the default `-R 1`: after the blocking read of
 /// one datagram, the datagrams that are *already queued* are taken with one
@@ -507,22 +479,19 @@ impl Drainer {
         data: &mut [u8],
         first: usize,
         rbuf_len: usize,
-    ) -> Drained {
+    ) -> u32 {
         self.segs.clear();
         if !ds.is_scattered() {
             self.segs.push((0, first));
         }
         let limit = ds.next_limit(rbuf_len);
-        let mut out = Drained {
-            extra: 0,
-            end: false,
-        };
+        let mut extra = 0;
         if limit == 0 {
-            return out;
+            return extra;
         }
         let k = (data.len().saturating_sub(first) / limit).min(BATCH_MAX);
         if k == 0 {
-            return out;
+            return extra;
         }
         self.slots.clear();
         self.slots
@@ -532,26 +501,18 @@ impl Drainer {
             let (off, _) = self.slots[i];
             let len = self.batch.lens[i];
             if len == 0 {
-                if ds.skips_bad_datagrams() {
-                    continue;
-                }
-                out.end = true;
-                break;
+                continue; // empty datagram: skipped
             }
             ds.on_packet(data, off, len);
             if ds.take_drop() {
-                if ds.skips_bad_datagrams() {
-                    continue;
-                }
-                out.end = true;
-                break;
+                continue; // invalid RTP: skipped
             }
             if !ds.is_scattered() {
                 self.segs.push((off, len));
             }
-            out.extra += 1;
+            extra += 1;
         }
-        out
+        extra
     }
 
     /// Output ranges of the batch.
@@ -637,12 +598,9 @@ mod tests {
         let mut drainer = Drainer::default();
         let mut out = Vec::new();
         while let Some(n) = read_data(&mut ds, &mut src, &mut data[..rbuf], &opt) {
-            let d = drainer.drain(&mut ds, r.as_fd(), &mut data, n, rbuf);
+            drainer.drain(&mut ds, r.as_fd(), &mut data, n, rbuf);
             collect(&mut out, &data, drainer.segments(&ds));
             ds.reset_registry();
-            if d.end {
-                break;
-            }
         }
         out
     }

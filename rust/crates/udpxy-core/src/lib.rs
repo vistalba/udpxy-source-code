@@ -15,11 +15,9 @@
 //! | [`statuspage`] | `mkpg.c`, `statpg.h` |
 //! | [`appinfo`] | `extrn.c`, `mk_app_info` |
 //! | [`log`] | `tmfprintf`, `mperror` |
-//! | [`compat`] | modern vs `UDPXY_COMPAT=legacy` |
 //! | [`http`] | HTTP/1.1 request line and responses (modern mode) |
 
 pub mod appinfo;
-pub mod compat;
 pub mod cstr;
 pub mod ctime;
 pub mod dstream;
