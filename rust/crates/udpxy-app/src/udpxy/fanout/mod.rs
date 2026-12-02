@@ -40,6 +40,11 @@ use udpxy_net::sock::{self, Membership, Socket};
 
 /// Bytes a client may fall behind before it is disconnected (on top of the
 /// kernel's socket send buffer): about 3 s of a 20 Mbit/s HD channel.
+mod clients;
+mod control;
+pub(crate) use clients::*;
+pub(crate) use control::*;
+
 pub const MAX_PENDING: usize = 8 * 1024 * 1024;
 
 /// Fan-out is the default; `UDPXY_FANOUT=0` starts one relay per client like
@@ -49,146 +54,7 @@ pub fn enabled() -> bool {
     *ON.get_or_init(|| get_flagval("UDPXY_FANOUT", 1) != 0)
 }
 
-// ---- control socket ------------------------------------------------------
-
-/// `socketpair(AF_UNIX, SOCK_SEQPACKET)`, close-on-exec: (server end, relay end).
-/// The server end is non-blocking.
-pub fn control_pair() -> io::Result<(OwnedFd, OwnedFd)> {
-    let (a, b) = rustix::net::socketpair(
-        AddressFamily::UNIX,
-        SocketType::SEQPACKET,
-        SocketFlags::CLOEXEC,
-        None,
-    )?;
-    sock::set_nblock(&a, true).map_err(|_| io::Error::from_raw_os_error(sys::EINVAL))?;
-    Ok((a, b))
-}
-
-/// Server → relay: hand over client `id`.
-pub fn send_client(ctl: impl AsFd, id: u32, client: BorrowedFd<'_>) -> io::Result<()> {
-    let fds = [client];
-    let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(1))];
-    let mut anc = SendAncillaryBuffer::new(&mut space);
-    if !anc.push(SendAncillaryMessage::ScmRights(&fds)) {
-        return Err(io::Error::from_raw_os_error(sys::EINVAL));
-    }
-    let id = id.to_ne_bytes();
-    let n = rustix::net::sendmsg(ctl, &[IoSlice::new(&id)], &mut anc, SendFlags::NOSIGNAL)?;
-    if n == id.len() {
-        Ok(())
-    } else {
-        Err(io::Error::from_raw_os_error(sys::EINVAL))
-    }
-}
-
-/// Relay side: next handed-over client; `Ok(None)` when the server closed
-/// the control socket.
-pub fn recv_client(ctl: impl AsFd) -> Result<Option<(u32, OwnedFd)>, Errno> {
-    loop {
-        let mut id = [0u8; 4];
-        let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(1))];
-        let mut anc = RecvAncillaryBuffer::new(&mut space);
-        let r = rustix::net::recvmsg(
-            &ctl,
-            &mut [IoSliceMut::new(&mut id)],
-            &mut anc,
-            RecvFlags::CMSG_CLOEXEC,
-        )?;
-        if r.bytes == 0 {
-            return Ok(None);
-        }
-        let mut fd = None;
-        for msg in anc.drain() {
-            if let RecvAncillaryMessage::ScmRights(mut fds) = msg {
-                fd = fds.next();
-            }
-        }
-        if let (4, Some(fd)) = (r.bytes, fd) {
-            return Ok(Some((u32::from_ne_bytes(id), fd)));
-        }
-        // malformed message (cannot come from the server): ignore it
-    }
-}
-
-/// Relay → server: client `id` has gone.
-pub fn send_gone(ctl: impl AsFd, id: u32) {
-    let _ = rustix::net::send(ctl, &id.to_ne_bytes(), SendFlags::NOSIGNAL);
-}
-
-/// Server side: next departed client id; `Ok(None)` when the relay closed
-/// its end (it exited).
-pub fn recv_gone(ctl: impl AsFd) -> Result<Option<u32>, Errno> {
-    let mut id = [0u8; 4];
-    let (n, _) = rustix::net::recv(ctl, &mut id, RecvFlags::empty())?;
-    Ok(match n {
-        0 => None,
-        4 => Some(u32::from_ne_bytes(id)),
-        _ => Some(0), // malformed: no client has id 0
-    })
-}
-
 // ---- relay -----------------------------------------------------------------
-
-/// One client of the relay.
-struct Out {
-    id: u32,
-    fd: OwnedFd,
-    /// Bytes not yet accepted by the socket: `pending[off..]`.
-    pending: Vec<u8>,
-    off: usize,
-    /// Since when the client has not taken all data.
-    stalled: Option<Instant>,
-    tps: Option<TpsData>,
-    dead: bool,
-}
-
-impl Out {
-    fn backlog(&self) -> usize {
-        self.pending.len() - self.off
-    }
-
-    /// Write as much of the backlog as the socket takes.
-    fn flush(&mut self) {
-        while self.backlog() > 0 {
-            match rustix::io::write(&self.fd, &self.pending[self.off..]) {
-                Ok(0) => break,
-                Ok(n) => {
-                    self.off += n;
-                    self.stalled = Some(Instant::now());
-                }
-                Err(Errno::INTR) => continue,
-                Err(Errno::AGAIN) => break,
-                Err(_) => {
-                    self.dead = true;
-                    return;
-                }
-            }
-        }
-        if self.backlog() == 0 {
-            self.pending.clear();
-            self.off = 0;
-            self.stalled = None;
-        } else if self.off > self.pending.len() / 2 {
-            self.pending.drain(..self.off);
-            self.off = 0;
-        }
-    }
-}
-
-/// Append `segs` of `data` to `out`, skipping the first `skip` bytes.
-fn append_tail(out: &mut Vec<u8>, data: &[u8], segs: &[(usize, usize)], mut skip: usize) {
-    for &(o, l) in segs {
-        let Some(seg) = data.get(o..o + l) else {
-            continue;
-        };
-        if skip >= seg.len() {
-            skip -= seg.len();
-            continue;
-        }
-        out.extend_from_slice(&seg[skip..]);
-        skip = 0;
-    }
-}
 
 /// The relay state: multicast source, control socket and clients.
 struct Fan<'a> {
@@ -524,64 +390,4 @@ pub fn run(cfg: &Config, p: &Params, ctl: OwnedFd, stats: Option<OwnedFd>) -> i3
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn tail_skips_written_bytes() {
-        let data = b"abcdefghij";
-        let mut out = Vec::new();
-        append_tail(&mut out, data, &[(0, 3), (5, 5)], 4);
-        assert_eq!(out, b"ghij");
-        out.clear();
-        append_tail(&mut out, data, &[(0, 3), (5, 5)], 0);
-        assert_eq!(out, b"abcfghij");
-    }
-
-    #[test]
-    fn hand_over_and_report() {
-        let (srv, rel) = control_pair().expect("pair");
-        let (a, _b) = rustix::net::socketpair(
-            AddressFamily::UNIX,
-            SocketType::STREAM,
-            SocketFlags::CLOEXEC,
-            None,
-        )
-        .expect("client pair");
-        send_client(&srv, 42, a.as_fd()).expect("send");
-        let (id, fd) = recv_client(&rel).expect("recv").expect("some");
-        assert_eq!(id, 42);
-        assert!(rustix::io::write(&fd, b"x").is_ok());
-        send_gone(&rel, 42);
-        assert_eq!(recv_gone(&srv), Ok(Some(42)));
-        assert_eq!(recv_gone(&srv), Err(Errno::AGAIN));
-        drop(rel);
-        assert_eq!(recv_gone(&srv), Ok(None));
-        drop(srv);
-    }
-
-    #[test]
-    fn slow_client_is_buffered_then_flushed() {
-        let (a, b) = rustix::net::socketpair(
-            AddressFamily::UNIX,
-            SocketType::STREAM,
-            SocketFlags::CLOEXEC | SocketFlags::NONBLOCK,
-            None,
-        )
-        .expect("pair");
-        let mut c = Out {
-            id: 1,
-            fd: a,
-            pending: vec![7u8; 1000],
-            off: 0,
-            stalled: Some(Instant::now()),
-            tps: None,
-            dead: false,
-        };
-        c.flush();
-        assert_eq!(c.backlog(), 0);
-        assert!(c.stalled.is_none());
-        let mut got = [0u8; 2000];
-        assert_eq!(rustix::io::read(&b, &mut got), Ok(1000));
-    }
-}
+mod tests;
