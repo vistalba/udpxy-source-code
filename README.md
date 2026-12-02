@@ -183,9 +183,8 @@ What makes the difference:
   overflow the socket and data is lost at high rates.
 * **Modern** drains all queued datagrams after each wake-up and writes them with one
   `writev`, uses a 1 MiB receive buffer, and receives each channel only once for all its
-  clients (fan-out): no loss in the median (worst single run: 1.37 % in S3), 60–73 %
-  less CPU, and memory that hardly grows with the
-  number of clients.
+  clients (fan-out): no loss in the median (worst single run: 1.37 % in S3), 47–73 %
+  less CPU, and memory that hardly grows with the number of clients.
 
 Absolute numbers depend on the machine; the relations are what matter. Reproduce with
 `parity bench --bin Original=… --bin Modern=… --runs 10 --markdown` (see `AGENTS.md`).
