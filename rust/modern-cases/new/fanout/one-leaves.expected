@@ -1,0 +1,25 @@
+=== 1 open a "GET /udp/239.10.40.1:7400/ HTTP/1.1\r\nHost: x\r\n\r\n"
+HTTP/1.1 200 OK\r
+Server: udpxy/1.0-25.2\r
+Date: [HTTPDATE]\r
+Content-Type: application/octet-stream\r
+Cache-Control: no-cache\r
+Connection: close\r
+\r
+
+=== 2 open b "GET /udp/239.10.40.1:7400/ HTTP/1.1\r\nHost: x\r\n\r\n"
+HTTP/1.1 200 OK\r
+Server: udpxy/1.0-25.2\r
+Date: [HTTPDATE]\r
+Content-Type: application/octet-stream\r
+Cache-Control: no-cache\r
+Connection: close\r
+\r
+
+=== 4 send 10x ts -> 239.10.40.1:7400
+=== 5 close a
+=== 7 send 10x ts -> 239.10.40.1:7400
+=== 8 drain b: len=26320 sha256=a89ba51e34c4a2c1cd89e29955499be502a3a1110353d4a999717cda9706b548 eof=false
+=== server exit: code 0
+--- stdout
+--- stderr

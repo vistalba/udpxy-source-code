@@ -1,0 +1,36 @@
+=== 1 open a "GET /udp/239.10.40.1:7400/ HTTP/1.1\r\nHost: x\r\n\r\n"
+HTTP/1.1 200 OK\r
+Server: udpxy/1.0-25.2\r
+Date: [HTTPDATE]\r
+Content-Type: application/octet-stream\r
+Cache-Control: no-cache\r
+Connection: close\r
+\r
+
+=== 2 open b "GET /udp/239.10.40.1:7400/ HTTP/1.1\r\nHost: x\r\n\r\n"
+HTTP/1.1 200 OK\r
+Server: udpxy/1.0-25.2\r
+Date: [HTTPDATE]\r
+Content-Type: application/octet-stream\r
+Cache-Control: no-cache\r
+Connection: close\r
+\r
+
+=== 4 request "GET /udp/239.10.40.1:7400/ HTTP/1.1\r\nHost: x\r\n\r\n"
+HTTP/1.1 503 Service Unavailable\r
+Server: udpxy/1.0-25.2\r
+Date: [HTTPDATE]\r
+Content-Type: text/plain; charset=utf-8\r
+Content-Length: 46\r
+Cache-Control: no-store\r
+Retry-After: 5\r
+Connection: close\r
+\r
+503 Service Unavailable: client limit reached
+
+=== 5 send 5x ts -> 239.10.40.1:7400
+=== 6 drain a: len=6580 sha256=3591766c73097c9624c8073f9aba629615b73cac94ab3cd6464a831836b94201 eof=false
+=== 7 drain b: len=6580 sha256=3591766c73097c9624c8073f9aba629615b73cac94ab3cd6464a831836b94201 eof=false
+=== server exit: code 0
+--- stdout
+--- stderr

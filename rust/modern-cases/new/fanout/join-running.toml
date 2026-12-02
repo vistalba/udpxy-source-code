@@ -1,0 +1,49 @@
+note = "Fan-out: a client joining a running channel gets the stream from the next datagram"
+kind = "server"
+args = ["-T", "-a", "127.0.0.1", "-p", "{PORT}", "-m", "127.0.0.1"]
+
+[[steps]]
+op = "open"
+id = "a"
+raw = "GET /udp/239.10.40.1:7400/ HTTP/1.1\r\nHost: x\r\n\r\n"
+
+[[steps]]
+op = "sleep"
+ms = 300
+
+[[steps]]
+op = "send"
+group = "239.10.40.1"
+port = 7400
+payload = "ts"
+count = 30
+
+[[steps]]
+op = "sleep"
+ms = 300
+
+[[steps]]
+op = "open"
+id = "b"
+raw = "GET /udp/239.10.40.1:7400/ HTTP/1.1\r\nHost: x\r\n\r\n"
+
+[[steps]]
+op = "sleep"
+ms = 300
+
+[[steps]]
+op = "send"
+group = "239.10.40.1"
+port = 7400
+payload = "ts"
+count = 20
+
+[[steps]]
+op = "drain"
+id = "a"
+idle_ms = 1000
+
+[[steps]]
+op = "drain"
+id = "b"
+idle_ms = 1000

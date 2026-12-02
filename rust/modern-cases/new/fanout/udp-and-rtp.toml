@@ -1,0 +1,34 @@
+note = "Fan-out: /udp/ and /rtp/ of the same group are different channels"
+kind = "server"
+args = ["-T", "-a", "127.0.0.1", "-p", "{PORT}", "-m", "127.0.0.1"]
+
+[[steps]]
+op = "open"
+id = "a"
+raw = "GET /udp/239.10.40.2:7402/ HTTP/1.1\r\nHost: x\r\n\r\n"
+
+[[steps]]
+op = "open"
+id = "b"
+raw = "GET /rtp/239.10.40.2:7402/ HTTP/1.1\r\nHost: x\r\n\r\n"
+
+[[steps]]
+op = "sleep"
+ms = 300
+
+[[steps]]
+op = "send"
+group = "239.10.40.2"
+port = 7402
+payload = "rtp"
+count = 30
+
+[[steps]]
+op = "drain"
+id = "a"
+idle_ms = 1000
+
+[[steps]]
+op = "drain"
+id = "b"
+idle_ms = 1000

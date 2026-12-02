@@ -1,0 +1,136 @@
+=== 1 open a "GET /udp/239.10.40.1:7400/ HTTP/1.1\r\nHost: x\r\n\r\n"
+HTTP/1.1 200 OK\r
+Server: udpxy/1.0-25.2\r
+Date: [HTTPDATE]\r
+Content-Type: application/octet-stream\r
+Cache-Control: no-cache\r
+Connection: close\r
+\r
+
+=== 2 open b "GET /udp/239.10.40.1:7400/ HTTP/1.1\r\nHost: x\r\n\r\n"
+HTTP/1.1 200 OK\r
+Server: udpxy/1.0-25.2\r
+Date: [HTTPDATE]\r
+Content-Type: application/octet-stream\r
+Cache-Control: no-cache\r
+Connection: close\r
+\r
+
+=== 4 send 5x ts -> 239.10.40.1:7400
+=== 5 request "GET /status/ HTTP/1.1\r\nHost: x\r\n\r\n"
+HTTP/1.1 200 OK\r
+Server: udpxy/1.0-25.2\r
+Date: [HTTPDATE]\r
+Content-Type: text/html; charset=utf-8\r
+Content-Length: [LEN]\r
+Cache-Control: no-store\r
+Connection: close\r
+\r
+<html>
+<head>
+<style type="text/css">
+h1 {
+    margin: 0;
+    padding: 1em 0.5em 0.5em;
+    font-size: 120%;
+    letter-spacing:0.1em;
+    font-family: serif; 
+}
+h3{
+    margin: 1em 0 0;
+    font-weight:bold;
+    font-size: 110%;
+    letter-spacing:0.1em;
+}
+table {
+    margin:0.5em auto 0.2em auto;
+    padding:0;
+    background:#fff;
+    font-size: 100%;
+    border-collapse:collapse;
+}
+th {
+    font-weight:bold;
+    font-size: 110%;
+    border: 1px solid #333;
+    padding: 0.5em 0.5em 0.2em;
+}
+td {
+    border: 1px solid #333;
+    padding: 0.2em 0.5em;
+}
+.proctabl th {
+    background: #FFF;
+    color:#000;
+}
+.proctabl tr.uneven{
+    background: #dde;
+}
+#bodyCon{
+    margin:0;
+    padding:0;
+    border: 1px solid #334;
+    width: 750px;
+    font: 90% Arial, sans-serif;
+    text-align:center;
+}
+#pgCont {
+    margin: 1em;
+    padding: 2em 2em 0.5em;
+}
+#footer {
+    margin: 2em 0 0.5em;
+    font-size: 80%;
+    color:#555;
+    letter-spacing:0.1em;
+    font-family: Verdana,Arial,sans-serif;
+}
+</style>
+</head>
+<body>
+<div id="bodyCon">
+<h1>udpxy status:</h1>
+<div id="pgCont">
+<table cellspacing="0">
+<tr>
+    <th>Server Process ID</th>
+    <th>Accepting clients on</th>
+    <th>Multicast address</th>
+    <th>Active clients</th>
+</tr>
+<tr>
+    <td>[PID]</td>
+    <td>127.0.0.1:[PORT]</td>
+    <td>127.0.0.1</td>
+    <td>2</td>
+</tr>
+</table>
+<form action="../restart/" method="get">
+<input type="submit" value="Restart">
+</form>
+
+<h3>Active clients:</h3>
+<table cellspacing="0" class="proctabl">
+<tr><th>Process ID</th><th>Source</th><th>Destination</th><th>Throughput</th></tr>
+<tr><td>[PID]</td><td>127.0.0.1:[PEERPORT]</td><td>239.10.40.1:7400</td><td>N/A</td></tr>
+<tr class="uneven"><td>[PID]</td><td>127.0.0.1:[PEERPORT]</td><td>239.10.40.1:7400</td><td>N/A</td></tr>
+</table>
+<h3>Available HTTP requests:</h3>
+<table cellspacing="0">
+<tr><th>Request template</th><th>Function</th></tr>
+<tr><td><small>http://<i>address:port</i>/udp/<i>mcast_addr:mport/</i></small></td>
+<td>Relay multicast traffic from mcast_addr:mport</td></tr><tr><td><small>http://<i>address:port</i>/udp/<i>source_addr@mcast_addr:mport/</i></small></td>
+<td>Relay SSM traffic from source_addr@mcast_addr:mport</td></tr><tr><td><small>http://<i>address:port</i>/status/</small></td><td>Display udpxy status</td></tr>
+<tr><td><small>http://<i>address:port</i>/restart/</small></td><td>Restart udpxy</td></tr>
+</table>
+</div>
+<div id="footer">udpxy v. 1.0 (Build 25) standard - [[DATE]]<br>udpxy and udpxrec are Copyright (C) 2008-2018 Pavel V. Cherenkov and licensed under GNU GPLv3</div>
+</div>
+</body>
+</html>
+
+=== 6 drain a: len=6580 sha256=3591766c73097c9624c8073f9aba629615b73cac94ab3cd6464a831836b94201 eof=false
+=== 7 drain b: len=6580 sha256=3591766c73097c9624c8073f9aba629615b73cac94ab3cd6464a831836b94201 eof=false
+=== server exit: code 0
+--- stdout
+--- stderr
