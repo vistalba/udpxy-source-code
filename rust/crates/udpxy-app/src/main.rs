@@ -26,14 +26,14 @@ pub(crate) fn eprint_raw(s: &str) {
 /// whitespace like the original image's `sh -c "udpxy ${UDPXY_OPTS}"` (the
 /// image has no shell).
 fn with_env_opts(mut args: Vec<OsString>) -> Vec<OsString> {
-    if args.len() == 1 {
-        if let Some(opts) = std::env::var_os("UDPXY_OPTS") {
-            args.extend(
-                opts.to_string_lossy()
-                    .split_ascii_whitespace()
-                    .map(OsString::from),
-            );
-        }
+    if args.len() == 1
+        && let Some(opts) = std::env::var_os("UDPXY_OPTS")
+    {
+        args.extend(
+            opts.to_string_lossy()
+                .split_ascii_whitespace()
+                .map(OsString::from),
+        );
     }
     args
 }

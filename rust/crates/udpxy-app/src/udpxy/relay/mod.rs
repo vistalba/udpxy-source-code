@@ -221,10 +221,10 @@ fn run_child(cfg: &Config, p: &Params, client: OwnedFd, stats: Option<OwnedFd>) 
     };
     let mut rc: i32 = 0;
     let mut sent_ok = false;
-    if let Some(s) = &stats {
-        if sock::set_nblock(s, true).is_err() {
-            rc = -1;
-        }
+    if let Some(s) = &stats
+        && sock::set_nblock(s, true).is_err()
+    {
+        rc = -1;
     }
     let mut msock: Option<Socket> = None;
     if rc == 0 {

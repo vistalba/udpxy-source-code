@@ -8,7 +8,7 @@ edition = "2024"
 license = "GPL-3.0-or-later"
 authors = ["vistalba (Rust port)", "Pavel V. Cherenkov (original udpxy)"]
 repository = "https://github.com/vistalba/udpxy-source-code"
-rust-version = "1.87"
+rust-version = "1.88"
 
 [workspace.dependencies]
 # Pure-Rust system calls (linux_raw backend: no C library involved).

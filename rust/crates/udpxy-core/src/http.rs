@@ -92,10 +92,10 @@ pub fn parse_request_line(buf: &[u8]) -> Result<RequestLine, ParseError> {
     let mut parts = line.split(|&c| c == b' ').filter(|p| !p.is_empty());
     let method = parts.next().ok_or(ParseError::BadRequest)?;
     let target = parts.next().ok_or(ParseError::BadRequest)?;
-    if let Some(version) = parts.next() {
-        if !(version.starts_with(b"HTTP/1.") || version == b"HTTP/0.9") {
-            return Err(ParseError::BadRequest);
-        }
+    if let Some(version) = parts.next()
+        && !(version.starts_with(b"HTTP/1.") || version == b"HTTP/0.9")
+    {
+        return Err(ParseError::BadRequest);
     }
     if parts.next().is_some() || !method.iter().all(|c| c.is_ascii_uppercase()) {
         return Err(ParseError::BadRequest);

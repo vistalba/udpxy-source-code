@@ -193,7 +193,7 @@ Absolute numbers depend on the machine; the relations are what matter. Reproduce
 
 ```sh
 cd rust
-cargo build --release                 # target/release/udpxy (Rust ≥ 1.87)
+cargo build --release                 # target/release/udpxy (Rust ≥ 1.88)
 ln -s udpxy target/release/udpxrec
 target/release/udpxy -T -p 4022 -m eth1
 

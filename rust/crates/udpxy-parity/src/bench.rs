@@ -61,10 +61,10 @@ fn process_tree(server: u32) -> Vec<u32> {
     let mut pids = vec![server];
     if let Ok(rd) = std::fs::read_dir("/proc") {
         for e in rd.flatten() {
-            if let Some(pid) = e.file_name().to_str().and_then(|n| n.parse::<u32>().ok()) {
-                if proc_stat(pid).is_some_and(|(ppid, _, _)| ppid == server) {
-                    pids.push(pid);
-                }
+            if let Some(pid) = e.file_name().to_str().and_then(|n| n.parse::<u32>().ok())
+                && proc_stat(pid).is_some_and(|(ppid, _, _)| ppid == server)
+            {
+                pids.push(pid);
             }
         }
     }
