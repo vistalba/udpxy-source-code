@@ -52,7 +52,7 @@ pub fn get_addrport(s: &str) -> Result<(String, i32), i32> {
     }
     i += 1;
     // C checks `i >= len` (16) here: a 15-character address can never carry a
-    // port (LIKELY_ISSUES B24).
+    // port (issue B24).
     let legacy_limit = udpxy_core::compat::legacy() && i >= IPADDR_STR_SIZE;
     if legacy_limit || i >= b.len() {
         // modern: 15-character addresses work (B24)

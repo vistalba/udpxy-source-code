@@ -6,7 +6,7 @@
 //! pipe its standard output and the log its standard error; the parameters
 //! are passed as `key=value` arguments. A new process image means a fresh,
 //! re-randomised address space per client, no inherited descriptors except
-//! these three (everything else is close-on-exec, LIKELY_ISSUES B17) and no
+//! these three (everything else is close-on-exec, issue B17) and no
 //! capabilities (`PR_SET_NO_NEW_PRIVS` is set in the server).
 
 use super::Config;
@@ -287,7 +287,7 @@ pub(super) fn open_mcast(cfg: &Config, p: &Params, m: &Membership) -> Option<Soc
 
 /// `pause_detect`: true when the client has been unable to receive for longer
 /// than `max_pause_msec`. Uses a monotonic clock and is reset by every
-/// successful write (the C code never resets it, LIKELY_ISSUES B25).
+/// successful write (the C code never resets it, issue B25).
 fn pause_detect(ntrans: isize, max_pause_msec: i64, pause: &mut Option<Instant>) -> bool {
     if ntrans == IO_BLK {
         match pause {
@@ -381,7 +381,7 @@ fn relay_traffic(
     // The C buffer is `data[..data_len]`; the extra space holds datagrams that
     // are already queued when the default -R 1 batch is read (see drain()).
     let batching = o.rbuf_msgs == 1;
-    // modern: room for a complete datagram of any size (LIKELY_ISSUES B15)
+    // modern: room for a complete datagram of any size (issue B15)
     let modern = udpxy_core::compat::modern();
     let data_len = if modern {
         data_len.max(dstream::MAX_DATAGRAM)

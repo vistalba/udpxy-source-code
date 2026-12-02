@@ -239,7 +239,7 @@ pub fn a2time(s: &str, from: i64) -> Result<i64, i32> {
             new_field = false;
             fi += 1;
             if fi >= NFIELDS {
-                // C writes past the array here (LIKELY_ISSUES A6) and then
+                // C writes past the array here (issue A6) and then
                 // fails with ERR_FIELDLEN.
                 break;
             }

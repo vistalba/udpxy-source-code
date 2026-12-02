@@ -229,7 +229,7 @@ const STOP_GRACE: Duration = Duration::from_secs(2);
 
 /// Stop every relay and reap it: SIGTERM, wait up to [`STOP_GRACE`], then
 /// SIGKILL. Unlike C's `wait_all` (which returns at once when no SIGCHLD is
-/// pending, LIKELY_ISSUES B12), the client table is accurate afterwards and no
+/// pending, issue B12), the client table is accurate afterwards and no
 /// zombies remain.
 pub fn stop_all_clients(ctx: &mut ServerCtx) {
     terminate_all_clients(ctx);

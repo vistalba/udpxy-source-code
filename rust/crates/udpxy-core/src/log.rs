@@ -172,7 +172,7 @@ pub fn closelog() {
 
 /// Make untrusted text (request data) safe for a line-oriented log: control
 /// characters (CR, LF, ESC, …) are written as `\xNN`, so a client cannot forge
-/// log lines or inject terminal escape sequences (LIKELY_ISSUES A10).
+/// log lines or inject terminal escape sequences (issue A10).
 pub fn sanitize(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {

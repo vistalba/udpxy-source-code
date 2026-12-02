@@ -146,7 +146,7 @@ const REQUEST_GUIDE: &str = concat!(
 
 /// HTML-escape text from untrusted sources (the request tail is chosen by any
 /// HTTP client). The C original inserts it verbatim, which allows stored XSS
-/// on the status page (LIKELY_ISSUES A9). Ordinary values (IPs, `?a=1`) are
+/// on the status page (issue A9). Ordinary values (IPs, `?a=1`) are
 /// unchanged; `&` becomes `&amp;`, which browsers render identically.
 pub fn html_escape(s: &str) -> String {
     let mut out = String::with_capacity(s.len());

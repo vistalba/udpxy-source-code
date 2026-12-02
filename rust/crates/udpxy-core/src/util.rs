@@ -65,7 +65,7 @@ pub fn sizeval_from(val: Option<&str>, deflt: i64) -> i64 {
 pub fn flagval_from(val: Option<&str>, deflt: i64) -> i64 {
     let Some(v) = val else { return deflt };
     if crate::compat::modern() {
-        // modern: the same result on glibc and musl (LIKELY_ISSUES C6)
+        // modern: the same result on glibc and musl (issue C6)
         let t = v.trim();
         if let Ok(n) = t.parse::<i64>() {
             return n;
@@ -138,7 +138,7 @@ mod tests {
             assert_eq!(flagval_from(None, 7), 7);
             assert_eq!(flagval_from(Some("1"), 0), 1);
             // musl strtol sets EINVAL for words, so the original (Alpine)
-            // returns the default (LIKELY_ISSUES C6).
+            // returns the default (issue C6).
             assert_eq!(flagval_from(Some("YES"), 0), 0);
             assert_eq!(flagval_from(Some("off"), 1), 1);
             assert_eq!(flagval_from(Some("maybe"), 5), 5);

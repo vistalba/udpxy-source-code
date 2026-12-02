@@ -115,7 +115,7 @@ pub fn parse_udprelay(param: &str) -> Result<Relay, i32> {
     let modern = crate::compat::modern();
     if let Some(at) = s.iter().position(|&c| c == b'@') {
         if at >= IPADDR_STR_SIZE || (modern && at == 0) {
-            // modern: an empty SSM source is an error (LIKELY_ISSUES A3)
+            // modern: an empty SSM source is an error (issue A3)
             return Err(-EINVAL);
         }
         src_addr = String::from_utf8_lossy(&s[..at]).into_owned();

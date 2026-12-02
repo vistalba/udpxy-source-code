@@ -92,7 +92,7 @@ pub fn hdrlen(buf: &[u8]) -> Result<usize, HdrErr> {
 }
 
 /// Header length per RFC 3550 (modern mode): the extension header follows the
-/// CSRC list, all fields are unsigned (fixes LIKELY_ISSUES A8).
+/// CSRC list, all fields are unsigned (fixes issue A8).
 fn hdrlen_rfc3550(buf: &[u8]) -> Result<usize, HdrErr> {
     let pt = buf[1] & 0x7F;
     let front = match pt {
@@ -183,7 +183,7 @@ mod tests {
             p.extend([0xBE, 0xDE, 0x00, 0x01, 1, 2, 3, 4]);
             p.extend([0x47u8; 188]);
             // C reads the extension length at the fixed offset 14, i.e. inside the
-            // CSRC list when CC > 0 (LIKELY_ISSUES A8): CSRC bytes 0,0 → 0 words.
+            // CSRC list when CC > 0 (issue A8): CSRC bytes 0,0 → 0 words.
             assert_eq!(hdrlen(&p), Ok(12 + 8 + 4));
             p[14] = 0;
             p[15] = 1;

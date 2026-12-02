@@ -205,7 +205,7 @@ pub fn main(args: &[OsString]) -> i32 {
                     o.rec_channel = addr;
                     o.rec_port = port;
                 }
-                // C fails without a message here (LIKELY_ISSUES B3).
+                // C fails without a message here (issue B3).
                 Err(_) => {
                     if compat::modern() {
                         eprint_raw(&format!(
@@ -480,7 +480,7 @@ fn wait_till(endtime: i64, update_sec: i32) -> i32 {
 
 /// Open the destination like C: the permission bits are OR-ed into the open
 /// flags, which on Linux adds `O_EXCL` (S_IWUSR == 0200) — an existing file is
-/// not overwritten (LIKELY_ISSUES B26). Large files are always enabled
+/// not overwritten (issue B26). Large files are always enabled
 /// (rustix adds `O_LARGEFILE` on 32-bit targets).
 fn open_dest(path: &str) -> Result<OwnedFd, i32> {
     const MODE_BITS: u32 = 0o644; // S_IRUSR | S_IWUSR | S_IRGRP | S_IROTH

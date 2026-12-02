@@ -218,7 +218,7 @@ fn record(ctx: &run::Ctx<'_>, c: &case::Case, runs: usize) -> Result<(), String>
 
 /// `overrides`: directory with `<kind>/<name>.expected` files that replace the
 /// recorded expectation for cases whose behaviour was changed on purpose
-/// (documented in `known-diffs.md`).
+/// (see the case notes).
 fn replay(
     ctx: &run::Ctx<'_>,
     c: &case::Case,

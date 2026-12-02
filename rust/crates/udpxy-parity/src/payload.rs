@@ -24,7 +24,7 @@ pub fn datagram(kind: &str, idx: u32) -> Result<Vec<u8>, String> {
         }
         // RTP with 2 CSRCs whose bytes look like an extension length (5
         // words) and a real 1-word extension: only RFC 3550 parsing finds the
-        // TS payload (LIKELY_ISSUES A8).
+        // TS payload (issue A8).
         "rtp-ext-csrc" => {
             let mut v = rtp_header(idx, 2, true);
             v.extend_from_slice(&[0, 0, 0, 5, 0, 0, 0, 7]); // CSRCs

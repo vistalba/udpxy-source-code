@@ -3,7 +3,7 @@
 //!
 //! I/O is abstracted behind [`PacketSource`], so the batching rules can be
 //! tested without sockets. File input/output (`UDPXY_FILEIO`, UDS format) is not
-//! part of the production build and therefore not ported (LIKELY_ISSUES C4).
+//! part of the production build and therefore not ported (issue C4).
 
 use crate::{rtp, tmlog};
 
@@ -79,7 +79,7 @@ pub struct DStream {
     /// modern: drops and empty datagrams are skipped instead of ending the relay.
     modern: bool,
     /// modern: a batch was cut short by a read error; it is delivered and the
-    /// relay ends afterwards (LIKELY_ISSUES B14).
+    /// relay ends afterwards (issue B14).
     ended: bool,
     /// Payload ranges `(offset, len)` inside the data buffer (scattered output).
     pkts: Vec<(usize, usize)>,
@@ -233,7 +233,7 @@ pub fn read_data<S: PacketSource>(
 ) -> Option<usize> {
     let data_len = data.len() as isize;
     // Monotonic: the hold timeout is immune to wall-clock jumps (C uses
-    // time() in whole seconds, LIKELY_ISSUES B27).
+    // time() in whole seconds, issue B27).
     let start = std::time::Instant::now();
     let mut n: isize = 0;
     let mut nrcv: isize = -1;

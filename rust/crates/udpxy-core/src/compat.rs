@@ -1,6 +1,6 @@
 //! Behaviour switch: modern (default) or `UDPXY_COMPAT=legacy`.
 //!
-//! The modern mode fixes the likely issues of the original (`LIKELY_ISSUES.md`)
+//! The modern mode fixes the likely issues of the original (issue IDs in `AGENTS.md`)
 //! and speaks clean HTTP/1.1. `UDPXY_COMPAT=legacy` restores the behaviour of
 //! the C original byte for byte (the 106 recorded parity cases run in this mode).
 

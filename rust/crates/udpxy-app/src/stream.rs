@@ -16,7 +16,7 @@ pub const IO_BLK: isize = -2;
 
 /// Datagram source on a socket. Waits with `poll` on the socket and the
 /// `signalfd`, so a quit signal (`/restart/`, `docker stop`) or the udpxrec
-/// end time ends the read at once (LIKELY_ISSUES B12, B19), like `EINTR` in C.
+/// end time ends the read at once (issue B12, B19), like `EINTR` in C.
 pub struct FdSource<'a> {
     pub fd: BorrowedFd<'a>,
     /// Receive timeout (`SO_RCVTIMEO` of the original), `None` = forever.
@@ -129,7 +129,7 @@ pub fn write_buf(fd: impl AsFd, data: &[u8], verbose: bool) -> isize {
 ///
 /// With `complete` (blocking client socket) partial writes are continued until
 /// everything is written, so a slow client never receives a truncated
-/// TS stream (the C code drops the rest, LIKELY_ISSUES B16). Without it
+/// TS stream (the C code drops the rest, issue B16). Without it
 /// (`UDPXY_ALLOW_PAUSES`, non-blocking socket) a single `writev` is made, like C.
 pub fn write_segments(
     fd: impl AsFd,

@@ -193,7 +193,7 @@ pub fn main(args: &[OsString]) -> i32 {
                     }
                 }
                 Opt::Flag('M', Some(a)) => {
-                    // C casts to u_short before the range check (LIKELY_ISSUES B1);
+                    // C casts to u_short before the range check (issue B1);
                     // modern checks the value as given.
                     let v = udpxy_core::cstr::atoi(a.as_bytes());
                     o_.mcast_refresh = v as u16;
