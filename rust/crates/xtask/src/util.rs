@@ -106,10 +106,10 @@ pub fn http(
         if head_len.is_none() {
             head_len = buf.windows(4).position(|w| w == b"\r\n\r\n").map(|p| p + 4);
         }
-        if let Some(h) = head_len {
-            if buf.len() - h >= max_body {
-                break;
-            }
+        if let Some(h) = head_len
+            && buf.len() - h >= max_body
+        {
+            break;
         }
     }
     let h =

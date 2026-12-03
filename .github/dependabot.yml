@@ -13,6 +13,10 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    ignore:
+      # The tag of this action is the MSRV toolchain (msrv job), not an action
+      # version; it is raised together with rust-version in rust/Cargo.toml.
+      - dependency-name: dtolnay/rust-toolchain
   - package-ecosystem: docker
     directory: /rust
     schedule:

@@ -48,7 +48,21 @@ pub(crate) fn wait_listening(port: u16, child: &mut Child) -> Result<(), String>
 
 pub(crate) fn connect(port: Option<u16>) -> Result<TcpStream, String> {
     let port = port.ok_or("request step needs a server")?;
-    let s = TcpStream::connect((LOCALHOST, port)).map_err(|e| format!("connect: {e}"))?;
+    // The server was seen listening; a refused connect under heavy load (all
+    // cases in parallel, instrumented debug builds) is retried for up to 1 s.
+    let start = Instant::now();
+    let s = loop {
+        match TcpStream::connect((LOCALHOST, port)) {
+            Ok(s) => break s,
+            Err(e)
+                if e.kind() == ErrorKind::ConnectionRefused
+                    && start.elapsed() < Duration::from_secs(1) =>
+            {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            Err(e) => return Err(format!("connect: {e}")),
+        }
+    };
     s.set_read_timeout(Some(Duration::from_millis(50)))
         .map_err(|e| e.to_string())?;
     Ok(s)

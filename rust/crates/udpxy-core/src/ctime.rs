@@ -237,11 +237,11 @@ pub fn a2time(s: &str, from: i64) -> Result<i64, i32> {
     let mut field = [0i32; NFIELDS];
     let mut n = 0;
     let mut is_offset: i64 = 0;
-    if let Some(&c) = b.first() {
-        if c == b'-' || c == b'+' {
-            is_offset = if c == b'-' { -1 } else { 1 };
-            n = 1;
-        }
+    if let Some(&c) = b.first()
+        && (c == b'-' || c == b'+')
+    {
+        is_offset = if c == b'-' { -1 } else { 1 };
+        n = 1;
     }
     let mut fi: usize = 0;
     let mut new_field = false;

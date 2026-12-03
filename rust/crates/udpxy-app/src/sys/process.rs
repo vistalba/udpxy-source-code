@@ -195,11 +195,12 @@ pub fn unlink_pidfile(path: &str) {
 /// Make `cap` effective if it is permitted (e.g. granted as file capability
 /// `cap_net_bind_service=p` to the non-root image user). No-op otherwise.
 pub fn raise_cap(cap: CapabilitySet) {
-    if let Ok(mut c) = rustix::thread::capabilities(None) {
-        if c.permitted.contains(cap) && !c.effective.contains(cap) {
-            c.effective |= cap;
-            let _ = rustix::thread::set_capabilities(None, c);
-        }
+    if let Ok(mut c) = rustix::thread::capabilities(None)
+        && c.permitted.contains(cap)
+        && !c.effective.contains(cap)
+    {
+        c.effective |= cap;
+        let _ = rustix::thread::set_capabilities(None, c);
     }
 }
 

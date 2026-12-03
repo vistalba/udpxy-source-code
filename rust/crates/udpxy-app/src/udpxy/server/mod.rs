@@ -256,12 +256,11 @@ pub fn stop_all_clients(ctx: &mut ServerCtx) {
 /// handles both the same way).
 pub fn terminate_all_clients(ctx: &ServerCtx) {
     for c in &ctx.cl {
-        if c.pid > 0 {
-            if let Err(e) = sys::terminate(c.pid) {
-                if e != Errno::SRCH.raw_os_error() {
-                    mperror!(e, "terminate - kill");
-                }
-            }
+        if c.pid > 0
+            && let Err(e) = sys::terminate(c.pid)
+            && e != Errno::SRCH.raw_os_error()
+        {
+            mperror!(e, "terminate - kill");
         }
     }
 }

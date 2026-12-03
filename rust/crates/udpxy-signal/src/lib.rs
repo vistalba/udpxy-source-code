@@ -97,7 +97,8 @@ impl SignalFd {
             if n == 0 {
                 break;
             }
-            for rec in buf[..n].chunks_exact(128) {
+            let (records, _) = buf[..n].as_chunks::<128>();
+            for rec in records {
                 out.push(i32::from_ne_bytes([rec[0], rec[1], rec[2], rec[3]]));
             }
         }

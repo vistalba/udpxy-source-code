@@ -56,10 +56,10 @@ pub(crate) fn accept_requests(cfg: &Config, lsock: &Socket, asock: &mut Vec<Acce
                 break;
             }
         };
-        if cfg.opt.tcp_nodelay {
-            if let Err(e) = sock::set_nodelay(&s) {
-                mperror!(sys::errno_of(&e), "accept_requests setsockopt TCP_NODELAY");
-            }
+        if cfg.opt.tcp_nodelay
+            && let Err(e) = sock::set_nodelay(&s)
+        {
+            mperror!(sys::errno_of(&e), "accept_requests setsockopt TCP_NODELAY");
         }
         asock.push(Accepted {
             sock: s,

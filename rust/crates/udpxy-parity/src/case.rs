@@ -170,10 +170,10 @@ pub fn load_all(dir: &Path, filter: Option<&str>) -> Result<Vec<Case>, String> {
             .map_err(|e| e.to_string())?
             .with_extension("");
         let name = rel.to_string_lossy().into_owned();
-        if let Some(f) = filter {
-            if !name.contains(f) {
-                continue;
-            }
+        if let Some(f) = filter
+            && !name.contains(f)
+        {
+            continue;
         }
         let text = std::fs::read_to_string(&p).map_err(|e| format!("{}: {e}", p.display()))?;
         let mut spec: Spec = toml::from_str(&text).map_err(|e| format!("{}: {e}", p.display()))?;

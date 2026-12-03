@@ -36,10 +36,9 @@ pub fn main(args: &[OsString]) -> i32 {
             Opt::Flag('a', Some(a)) => {
                 if let Some(ip) =
                     ifaddr::get_ipv4_address(&a).and_then(|s| s.parse::<Ipv4Addr>().ok())
+                    && !ip.is_unspecified()
                 {
-                    if !ip.is_unspecified() {
-                        addr = ip;
-                    }
+                    addr = ip;
                 }
             }
             _ => {}
