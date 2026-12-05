@@ -9,6 +9,8 @@ updates:
       interval: daily
       time: "05:00"
       timezone: Europe/Zurich
+    cooldown:
+      default-days: 0   # no waiting period for new versions (default: 3 days)
     groups:
       rust-crates:
         patterns: ["*"]
@@ -18,6 +20,8 @@ updates:
       interval: daily
       time: "05:00"
       timezone: Europe/Zurich
+    cooldown:
+      default-days: 0   # no waiting period for new versions (default: 3 days)
     ignore:
       # The tag of this action is the MSRV toolchain (msrv job), not an action
       # version; it is raised together with rust-version in rust/Cargo.toml.
@@ -31,6 +35,8 @@ updates:
       interval: daily
       time: "05:00"
       timezone: Europe/Zurich
+    cooldown:
+      default-days: 0   # no waiting period for new versions (default: 3 days)
     groups:
       docker-minor-patch:
         update-types: [minor, patch]
