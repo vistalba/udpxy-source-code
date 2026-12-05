@@ -4,7 +4,8 @@ on:
   push:
     paths: ["rust/**", ".github/workflows/rust.yml"]
   pull_request:
-    paths: ["rust/**", ".github/workflows/rust.yml"]
+    # All workflow changes too: Dependabot action updates must get the required checks.
+    paths: ["rust/**", ".github/workflows/**"]
 
 permissions:
   contents: read
