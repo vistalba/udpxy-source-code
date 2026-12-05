@@ -1,23 +1,36 @@
 # Keeps dependencies current: Rust crates, GitHub Actions and the pinned
-# builder image (tag and digest in rust/Dockerfile).
+# builder image (tag and digest in rust/Dockerfile). Patch and minor updates
+# are merged automatically once CI passes (dependabot-auto-merge.yml).
 version: 2
 updates:
   - package-ecosystem: cargo
     directory: /rust
     schedule:
-      interval: weekly
+      interval: daily
+      time: "05:00"
+      timezone: Europe/Zurich
     groups:
       rust-crates:
         patterns: ["*"]
   - package-ecosystem: github-actions
     directory: /
     schedule:
-      interval: weekly
+      interval: daily
+      time: "05:00"
+      timezone: Europe/Zurich
     ignore:
       # The tag of this action is the MSRV toolchain (msrv job), not an action
       # version; it is raised together with rust-version in rust/Cargo.toml.
       - dependency-name: dtolnay/rust-toolchain
+    groups:
+      github-actions:
+        patterns: ["*"]
   - package-ecosystem: docker
     directory: /rust
     schedule:
-      interval: weekly
+      interval: daily
+      time: "05:00"
+      timezone: Europe/Zurich
+    groups:
+      docker-minor-patch:
+        update-types: [minor, patch]

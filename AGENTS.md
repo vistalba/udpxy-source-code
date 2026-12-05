@@ -28,7 +28,7 @@ coding agents: constraints, architecture, rules, decisions, tests.
 | `rust/crates/xtask` | Automation (not shipped): `cargo xtask setcap / licenses / docker-check / clients` |
 | `rust/cases/` | 155 recorded cases (CLI, HTTP, streams, udpxrec, fan-out, client header profiles); the original's CLI/HTTP behaviour where unchanged comes from recordings of the C build |
 | `rust/Dockerfile` | Context = repository root. Builder cross-compiles with `rust-lld`; runtime `FROM scratch` with the license bundle |
-| `.github/workflows/` | `rust.yml` (fmt, clippy, tests, MSRV, ARM via QEMU, parity, coverage, clients, audit), `docker-rust.yml` (drop-in check; push to `master` publishes `:latest`) |
+| `.github/workflows/` | `rust.yml` (fmt, clippy, tests, MSRV, ARM via QEMU, parity, coverage, clients, audit), `docker-rust.yml` (drop-in check; push to `master` publishes `:latest`), `dependabot-auto-merge.yml` (auto-merge of Dependabot patch/minor updates once CI passes) |
 
 ## Architecture
 

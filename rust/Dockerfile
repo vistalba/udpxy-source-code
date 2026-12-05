@@ -11,10 +11,9 @@
 # The builder runs on the build host and cross-compiles a static musl binary
 # for the target platform with rust-lld (no C toolchain is used; the official
 # rust:alpine image has no arm/v7). Pinned by digest (supply-chain hardening);
-# update the tag and the digest together.
-ARG RUST_IMAGE=rust:1.100-alpine3.24@sha256:18f976945a72e7862f00f6aa3b3c96e4abb0db4316dbb098498b0eb1b936c915
-
-FROM --platform=$BUILDPLATFORM ${RUST_IMAGE} AS builder
+# Dependabot updates the tag and the digest together (it needs the image in
+# the FROM line itself, not in a build argument).
+FROM --platform=$BUILDPLATFORM rust:1.100-alpine3.24@sha256:18f976945a72e7862f00f6aa3b3c96e4abb0db4316dbb098498b0eb1b936c915 AS builder
 ARG TARGETPLATFORM
 RUN case "${TARGETPLATFORM:-linux/amd64}" in \
       linux/amd64)  t=x86_64-unknown-linux-musl ;; \
