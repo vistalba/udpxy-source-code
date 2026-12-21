@@ -13,7 +13,7 @@
 # rust:alpine image has no arm/v7). Pinned by digest (supply-chain hardening);
 # Dependabot updates the tag and the digest together (it needs the image in
 # the FROM line itself, not in a build argument).
-FROM --platform=$BUILDPLATFORM rust:1.100-alpine3.24@sha256:32e43b6a08f287871bc66c9ef95d5e0f6cb5e0db05a6aad97f35c3fea831a0e7 AS builder
+FROM --platform=$BUILDPLATFORM rust:1.100-alpine3.24@sha256:8dff9d92dbf2ec89a5f1dca2cc9f1e8fff245268023e8697a1c219c5c175f31d AS builder
 ARG TARGETPLATFORM
 RUN case "${TARGETPLATFORM:-linux/amd64}" in \
       linux/amd64)  t=x86_64-unknown-linux-musl ;; \
